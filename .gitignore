@@ -1,0 +1,13 @@
+# Virtualenv, Hugging Face cache, outputs, logs, and bundles (keep repo lightweight!)
+.venv/
+.hf_cache/
+outputs/
+logs/
+data/
+*.tar.gz
+*.zip
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
