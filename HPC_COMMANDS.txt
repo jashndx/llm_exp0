@@ -1,0 +1,46 @@
+# ==========================================================
+# PLAKSHA HPC COMMANDS (Copy-Paste One Block at a Time)
+# Repo: https://github.com/jashndx/llm_exp0.git
+# ==========================================================
+
+# --- BLOCK 1: Login & Download Code ---
+ssh jashandeep.s.ug25@hpc.plaksha.edu.in
+# (type password when asked)
+
+cd scratch/jashandeep.s.ug25
+export WORK_DIR="$(pwd)/lic_pilot"
+mkdir -p "$WORK_DIR" && cd "$WORK_DIR"
+git clone https://github.com/jashndx/llm_exp0.git repo
+cd repo
+chmod +x env_setup.sh submit_slurm.sh
+
+# --- BLOCK 2: One-Time Setup (takes ~5-10 min) ---
+sacctmgr show user "$USER" withassoc format=User,Account,Partition,QOS,DefaultQOS
+WORK_DIR="$WORK_DIR" bash env_setup.sh
+
+# --- BLOCK 3: Quick Test (takes ~10-20 min) ---
+mkdir -p logs
+sbatch --test-only submit_slurm.sh
+WORK_DIR="$WORK_DIR" sbatch --time=00:20:00 submit_slurm.sh --smoke
+squeue --me --start
+
+# Check smoke test finished (look at the JobID printed above):
+# ls -lh "$WORK_DIR"/results_bundle_pilot_smoke_v1.tar.gz
+# tail -n 30 logs/slurm-<JOB_ID>.out
+# cat logs/slurm-<JOB_ID>.err
+
+# --- BLOCK 4: Full 5-Stage Run (only after smoke test passes!) ---
+WORK_DIR="$WORK_DIR" sbatch submit_slurm.sh
+squeue --me --start
+
+# --- BLOCK 5: Check Progress Anytime ---
+# tail -n 20 logs/slurm-<JOB_ID>.out
+# sacct -j <JOB_ID> --format=JobID,State,Elapsed,AllocCPUS,ReqMem,MaxRSS,AllocTRES
+
+# --- BLOCK 6: When Done, Send Back This One File ---
+# "$WORK_DIR/results_bundle_pilot_full_v1.tar.gz"
+# (From your laptop terminal, run:)
+# scp jashandeep.s.ug25@hpc.plaksha.edu.in:scratch/jashandeep.s.ug25/lic_pilot/results_bundle_pilot_full_v1.tar.gz .
+
+# --- IF CODE IS UPDATED LATER ---
+# cd ~/scratch/jashandeep.s.ug25/lic_pilot/repo && git pull
