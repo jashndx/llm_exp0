@@ -17,7 +17,10 @@ data:
   output_dir: "data"
 
 grpo:
-  betas: [0.05, 0.005, 0.0]
+  # 5-stage KL annealing schedule (high -> low) for smooth, non-degrading drift.
+  # pi_ref remains STRICTLY FROZEN at the initial base model pi_0 across all stages.
+  schedule_mode: "anneal"          # "anneal" (warm-start from prev beta) or "independent"
+  betas: [0.1, 0.03, 0.01, 0.003, 0.0]
   alpha: 0.2
   group_size: 8
   max_new_tokens: 512
@@ -25,10 +28,10 @@ grpo:
   temperature: 0.8
   top_p: 0.95
   clip_eps: 0.2
-  lr: 1.0e-5
+  lr: 5.0e-6                       # Gentler LR for stable low-KL drift
   weight_decay: 0.01
   max_grad_norm: 1.0
-  steps: 150
+  steps: 200                       # 200 steps/stage x 5 stages = 1,000 total RL steps
   batch_prompts: 4
   micro_batch_rollouts: 4
   advantage_mode: "unnormalized"   # "unnormalized" (r - mean) or "std" ((r - mean)/(std + eps))

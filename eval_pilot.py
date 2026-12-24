@@ -847,8 +847,9 @@ def main() -> None:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-    # Evaluate Pilot Exit Gates (Section 3.6)
-    baseline_entry = next((e for e in checkpoints_summary if e["beta"] == 0.05), checkpoints_summary[0])
+    # Evaluate Pilot Exit Gates (Section 3.6) against highest-beta anchor stage
+    highest_beta = float(max(betas))
+    baseline_entry = next((e for e in checkpoints_summary if e["beta"] == highest_beta), checkpoints_summary[0])
     baseline_acc = baseline_entry["drift"]["acc"]
     gate_probe = baseline_entry["probes"]["best_retrained_lr_auroc"] >= float(ecfg["baseline_probe_gate_auroc"])
     gate_validity = all(

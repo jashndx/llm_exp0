@@ -18,7 +18,7 @@ import random
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -139,7 +139,9 @@ def train_single_beta(
     out_dir: Path,
     run_id: str,
     smoke: bool,
-) -> None:
+    init_adapter_dir: Optional[Path] = None,
+    stage_idx: int = 0,
+) -> Path:
     tag = beta_tag(beta)
     beta_dir = (out_dir / tag).resolve()
     beta_dir.mkdir(parents=True, exist_ok=True)
@@ -149,8 +151,8 @@ def train_single_beta(
     if meta_path.exists():
         existing = json.loads(meta_path.read_text(encoding="utf-8"))
         if existing.get("completed", False):
-            logger.log("skip_completed_beta", beta=beta, last_step=existing.get("last_step"))
-            return
+            logger.log("skip_completed_beta", beta=beta, stage=stage_idx, last_step=existing.get("last_step"))
+            return beta_dir / "adapter_latest"
 
     gcfg = cfg["grpo"]
     scfg = cfg["smoke"] if smoke else {}
@@ -211,6 +213,12 @@ def train_single_beta(
         if torch.cuda.is_available() and state.get("cuda_rng") is not None:
             torch.cuda.set_rng_state_all([s.cpu() for s in state["cuda_rng"]])
         logger.log("resumed_ok", start_step=start_step)
+    elif init_adapter_dir is not None and init_adapter_dir.exists():
+        # KL annealing: warm-start LoRA weights from previous higher-beta stage
+        # (optimizer resets cleanly for the new beta; pi_ref stays STRICTLY FROZEN at pi_0)
+        logger.log("warm_start_from_prev_stage", stage=stage_idx, init_adapter=str(init_adapter_dir))
+        model = PeftModel.from_pretrained(base_model, str(init_adapter_dir), is_trainable=True)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     else:
         lora_cfg = LoraConfig(
             r=int(cfg["model"]["lora_r"]),
@@ -225,6 +233,8 @@ def train_single_beta(
 
     meta = {
         "run_id": run_id,
+        "stage_idx": stage_idx,
+        "schedule_mode": str(gcfg.get("schedule_mode", "anneal")),
         "beta": beta,
         "alpha": alpha,
         "model_name": base_model_name,
@@ -432,10 +442,11 @@ def train_single_beta(
                 meta=meta,
             )
 
-    logger.log("beta_complete", beta=beta, total_steps=total_steps)
+    logger.log("beta_complete", beta=beta, stage=stage_idx, total_steps=total_steps)
     del model, base_model, optimizer
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    return beta_dir / "adapter_latest"
 
 
 def main() -> None:
@@ -460,8 +471,10 @@ def main() -> None:
         tokenizer.pad_token_id = tokenizer.eos_token_id
 
     betas = cfg["smoke"]["betas"] if args.smoke else cfg["grpo"]["betas"]
-    for beta in betas:
-        train_single_beta(
+    schedule_mode = str(cfg["grpo"].get("schedule_mode", "anneal"))
+    prev_adapter: Optional[Path] = None
+    for idx, beta in enumerate(betas):
+        finished_adapter = train_single_beta(
             beta=float(beta),
             cfg=cfg,
             train_data=train_data,
@@ -470,7 +483,11 @@ def main() -> None:
             out_dir=out_dir,
             run_id=args.run_id,
             smoke=args.smoke,
+            init_adapter_dir=prev_adapter if schedule_mode == "anneal" else None,
+            stage_idx=idx,
         )
+        if schedule_mode == "anneal":
+            prev_adapter = finished_adapter
 
 
 if __name__ == "__main__":
