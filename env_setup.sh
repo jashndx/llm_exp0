@@ -59,11 +59,14 @@ print('sklearn:', sklearn.__version__)
 
 if [ "${SKIP_DOWNLOAD:-0}" != "1" ]; then
   MODEL_NAME="$(python -c "import yaml; print(yaml.safe_load(open('$SCRIPT_DIR/configs/pilot.yaml'))['model']['name'])")"
-  echo "[setup] Pre-caching model ($MODEL_NAME) to HF_HOME=$HF_HOME ..."
+  # Disable hf_xet (causes OSError 14 Bad address on Lustre /scratch filesystems)
+  export HF_HUB_DISABLE_XET=1
+  export HF_HUB_ENABLE_HF_TRANSFER=0
+  echo "[setup] Pre-caching model ($MODEL_NAME) to HF_HOME=$HF_HOME (hf_xet disabled for Lustre)..."
   python -c "
 from huggingface_hub import snapshot_download
 import os
-snapshot_download(repo_id='$MODEL_NAME', local_dir_use_symlinks=False)
+snapshot_download(repo_id='$MODEL_NAME', local_dir_use_symlinks=False, max_workers=1)
 print('Model cached successfully in', os.environ.get('HF_HOME'))
 "
 else
