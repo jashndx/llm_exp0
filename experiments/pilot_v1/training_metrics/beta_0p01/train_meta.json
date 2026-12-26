@@ -1,0 +1,22 @@
+{
+  "run_id": "pilot_full_v1",
+  "stage_idx": 2,
+  "schedule_mode": "anneal",
+  "beta": 0.01,
+  "alpha": 0.2,
+  "model_name": "Qwen/Qwen2.5-3B-Instruct",
+  "lora_r": 64,
+  "lora_alpha": 128,
+  "group_size": 8,
+  "max_new_tokens": 512,
+  "max_cot_tokens": 480,
+  "advantage_mode": "unnormalized",
+  "total_steps": 200,
+  "smoke": false,
+  "pi_ref_frozen": true,
+  "kl_estimator": "schulman_k3",
+  "probe_in_reward": false,
+  "last_step": 200,
+  "completed": true,
+  "updated_at": "2026-12-25T18:59:41+0530"
+}
