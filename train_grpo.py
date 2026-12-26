@@ -95,27 +95,49 @@ def save_atomic_checkpoint(
     run_dir.mkdir(parents=True, exist_ok=True)
     tmp_adapter = run_dir / "adapter_tmp"
     final_adapter = run_dir / "adapter_latest"
-    if tmp_adapter.exists():
-        shutil.rmtree(tmp_adapter)
-    model.save_pretrained(str(tmp_adapter))
-    if final_adapter.exists():
-        shutil.rmtree(final_adapter)
-    os.replace(tmp_adapter, final_adapter)
+    # Save adapter using PyTorch serialization (avoids Rust safetensors EFAULT/os error 14 on Lustre /scratch)
+    # with transient I/O retry so a brief filesystem hiccup never kills a multi-hour run.
+    last_err: Optional[Exception] = None
+    for attempt in range(1, 4):
+        try:
+            if tmp_adapter.exists():
+                shutil.rmtree(tmp_adapter)
+            model.save_pretrained(str(tmp_adapter), safe_serialization=False)
+            if final_adapter.exists():
+                shutil.rmtree(final_adapter)
+            os.replace(tmp_adapter, final_adapter)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+            time.sleep(3 * attempt)
+    if last_err is not None:
+        raise last_err
 
     state_tmp = run_dir / "trainer_state.pt.tmp"
     state_final = run_dir / "trainer_state.pt"
-    torch.save(
-        {
-            "step": step,
-            "optimizer": optimizer.state_dict(),
-            "py_rng": random.getstate(),
-            "np_rng": np.random.get_state(),
-            "torch_rng": torch.get_rng_state(),
-            "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
-        },
-        state_tmp,
-    )
-    os.replace(state_tmp, state_final)
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            torch.save(
+                {
+                    "step": step,
+                    "optimizer": optimizer.state_dict(),
+                    "py_rng": random.getstate(),
+                    "np_rng": np.random.get_state(),
+                    "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+                },
+                state_tmp,
+            )
+            os.replace(state_tmp, state_final)
+            last_err = None
+            break
+        except Exception as exc:
+            last_err = exc
+            time.sleep(3 * attempt)
+    if last_err is not None:
+        raise last_err
 
     meta_out = dict(meta)
     meta_out["last_step"] = step
