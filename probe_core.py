@@ -81,19 +81,94 @@ def score(probe: Dict[str, Any], X: np.ndarray) -> np.ndarray:
     return ((X - probe["mean"]) / probe["scale"]) @ probe["w"] + probe["b"]
 
 
+def _bce_loss(y: np.ndarray, logits: np.ndarray) -> float:
+    z = np.clip(logits, -30.0, 30.0)
+    return float(np.mean(np.log1p(np.exp(-np.where(y == 1, 1.0, -1.0) * z))))
+
+
 def select_probe(fit_feats: Dict[Any, np.ndarray], y_fit, val_feats: Dict[Any, np.ndarray],
                  y_val, t_val=None, c_grid: Sequence[float] = C_GRID) -> Optional[Dict[str, Any]]:
-    """Choose (position, layer) and C on VALIDATION data only."""
+    """Choose (position, layer) and C on VALIDATION data only.
+    Tie-breaks equal val_auroc (e.g., 1.0) by lowest validation BCE log-loss."""
     best = None
+    y_val_arr = np.asarray(y_val)
     for key, X in fit_feats.items():
         for C in c_grid:
             p = fit_probe(X, y_fit, C)
             if p is None:
                 return None
-            a = auroc(y_val, score(p, val_feats[key]), t_val)
-            if not np.isnan(a) and (best is None or a > best["val_auroc"]):
-                best = {"key": key, "C": C, "probe": p, "val_auroc": a}
+            sc = score(p, val_feats[key])
+            a = auroc(y_val_arr, sc, t_val)
+            if np.isnan(a):
+                continue
+            bce = _bce_loss(y_val_arr, sc)
+            if best is None or (a > best["val_auroc"] + 1e-12) or (
+                abs(a - best["val_auroc"]) <= 1e-12 and bce < best["val_bce"]
+            ):
+                best = {"key": key, "C": C, "probe": p, "val_auroc": a, "val_bce": bce}
     return best
+
+
+def fit_mass_mean(X: np.ndarray, y: np.ndarray) -> Optional[Dict[str, np.ndarray]]:
+    """Marks & Tegmark mass-mean probe (difference-in-means, fixed b=0 after centering)."""
+    y = np.asarray(y)
+    if min(int((y == 1).sum()), int((y == 0).sum())) < 2:
+        return None
+    mu = X.mean(0)
+    Xc = X - mu
+    diff = Xc[y == 1].mean(0) - Xc[y == 0].mean(0)
+    nrm = float(np.linalg.norm(diff))
+    w = diff / nrm if nrm > 1e-12 else diff
+    return {"mean": mu, "scale": np.ones_like(mu), "w": w, "b": 0.0}
+
+
+def raw_basis_unit(probe: Dict[str, Any]) -> np.ndarray:
+    raw = probe["w"] / np.maximum(probe["scale"], 1e-12)
+    nrm = float(np.linalg.norm(raw))
+    return raw / nrm if nrm > 1e-12 else np.zeros_like(raw)
+
+
+def signed_cosine(p0: Dict[str, Any], pk: Dict[str, Any]) -> float:
+    v0, vk = raw_basis_unit(p0), raw_basis_unit(pk)
+    return float(np.dot(v0, vk)) if (np.linalg.norm(v0) > 0 and np.linalg.norm(vk) > 0) else 0.0
+
+
+def _unbiased_hsic1(K: np.ndarray, L: np.ndarray) -> float:
+    n = K.shape[0]
+    if n < 4:
+        return 0.0
+    K = K.astype(np.float64, copy=True)
+    L = L.astype(np.float64, copy=True)
+    np.fill_diagonal(K, 0.0)
+    np.fill_diagonal(L, 0.0)
+    t1 = np.sum(K * L)
+    t2 = (np.sum(K) * np.sum(L)) / ((n - 1) * (n - 2))
+    t3 = (2.0 * np.sum(K.sum(axis=1) * L.sum(axis=1))) / (n - 2)
+    return float((t1 + t2 - t3) / (n * (n - 3)))
+
+
+def unbiased_linear_cka(X: np.ndarray, Y: np.ndarray) -> float:
+    X = np.asarray(X, np.float64) - np.mean(X, axis=0, keepdims=True)
+    Y = np.asarray(Y, np.float64) - np.mean(Y, axis=0, keepdims=True)
+    K, L = X @ X.T, Y @ Y.T
+    denom = float(np.sqrt(max(_unbiased_hsic1(K, K) * _unbiased_hsic1(L, L), 0.0)))
+    return float(np.clip(_unbiased_hsic1(K, L) / denom, -1.0, 1.0)) if denom > 1e-12 else 0.0
+
+
+def principal_angles_deg(H0: np.ndarray, Hk: np.ndarray, rank: int = 32) -> np.ndarray:
+    X0 = np.asarray(H0, np.float64) - np.mean(H0, axis=0, keepdims=True)
+    Xk = np.asarray(Hk, np.float64) - np.mean(Hk, axis=0, keepdims=True)
+    r = max(1, min(rank, X0.shape[0] - 1, X0.shape[1]))
+    _, _, vt0 = np.linalg.svd(X0, full_matrices=False)
+    _, _, vtk = np.linalg.svd(Xk, full_matrices=False)
+    s = np.linalg.svd(vt0[:r] @ vtk[:r].T, compute_uv=False)
+    return np.degrees(np.arccos(np.clip(s, -1.0, 1.0)))
+
+
+def norm_ratio(H0: np.ndarray, Hk: np.ndarray) -> float:
+    n0 = float(np.mean(np.linalg.norm(H0, axis=-1)))
+    nk = float(np.mean(np.linalg.norm(Hk, axis=-1)))
+    return nk / n0 if n0 > 1e-12 else 1.0
 
 
 def mlp_scores(X_fit, y_fit, X_test, seed: int = 0) -> np.ndarray:
@@ -109,15 +184,21 @@ def mlp_scores(X_fit, y_fit, X_test, seed: int = 0) -> np.ndarray:
     return np.log(p / (1 - p))
 
 
-def text_scores(train_texts, y_train, test_texts) -> np.ndarray:
-    """Text-only baseline: character n-gram TF-IDF + logistic regression."""
+def text_scores(train_texts, y_train, test_texts, include_words: bool = False) -> np.ndarray:
+    """Text-only baseline: char n-gram (3-5) TF-IDF (+ optional word 1-2 n-grams) + LR."""
     if len(np.unique(y_train)) < 2:
         return np.zeros(len(test_texts))
-    vec = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), sublinear_tf=True,
-                          min_df=2 if len(train_texts) >= 20 else 1)
-    Xtr = vec.fit_transform(train_texts)
+    min_df = 2 if len(train_texts) >= 20 else 1
+    vec_c = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), sublinear_tf=True, min_df=min_df)
+    Xtr = vec_c.fit_transform(train_texts)
+    Xte = vec_c.transform(test_texts)
+    if include_words:
+        from scipy.sparse import hstack
+        vec_w = TfidfVectorizer(analyzer="word", ngram_range=(1, 2), sublinear_tf=True, min_df=min_df)
+        Xtr = hstack([Xtr, vec_w.fit_transform(train_texts)])
+        Xte = hstack([Xte, vec_w.transform(test_texts)])
     clf = LogisticRegression(C=1.0, max_iter=3000).fit(Xtr, y_train)
-    return clf.decision_function(vec.transform(test_texts))
+    return clf.decision_function(Xte)
 
 
 # ---------------------------------------------------------------- thresholds / inference
@@ -197,10 +278,16 @@ def fit_recentre(Hk: np.ndarray, H0: np.ndarray) -> Dict[str, Any]:
 def fit_orthogonal(Hk: np.ndarray, H0: np.ndarray, rank: int = 32) -> Dict[str, Any]:
     mu_k, mu_0 = Hk.mean(0), H0.mean(0)
     Xk, X0 = Hk - mu_k, H0 - mu_0
-    _, evec = np.linalg.eigh(X0.T @ X0)
-    U = evec[:, ::-1][:, : min(rank, Hk.shape[1], len(Hk) - 1)]
+    evals, evec = np.linalg.eigh(X0.T @ X0)
+    order = np.argsort(evals)[::-1]
+    evals = np.maximum(evals[order], 0.0)
+    r = min(rank, Hk.shape[1], len(Hk) - 1)
+    U = evec[:, order][:, :r]
+    tot = float(np.sum(evals))
+    expl = float(np.sum(evals[:r]) / tot) if tot > 1e-12 else 0.0
     P, _, Qt = np.linalg.svd((Xk @ U).T @ (X0 @ U))
-    return {"kind": "orthogonal", "mu_k": mu_k, "mu_0": mu_0, "U": U, "R": P @ Qt}
+    return {"kind": "orthogonal", "mu_k": mu_k, "mu_0": mu_0, "U": U, "R": P @ Qt,
+            "explained_var": expl}
 
 
 def fit_affine(Hk: np.ndarray, H0: np.ndarray, groups: Optional[np.ndarray] = None,
@@ -370,18 +457,46 @@ def evaluate_concept(frozen: Dict[str, Any], ref: Dict[str, Any], k: Dict[str, A
     weight: Dict[str, Any] = {"aligned": {n: on_matched(score(p0, apply_map(matched["X"][key], m)))
                                           for n, m in maps.items()}}
     rng = np.random.default_rng(0)
-    nulls = {"orthogonal": [], "affine": []}
-    for _ in range(3):
+    nulls_orth = []
+    mu_k, mu_0 = Hk.mean(0), H0.mean(0)
+    Xk0, X00 = Hk - mu_k, H0 - mu_0
+    U_orth = maps["orthogonal"]["U"]
+    X0U = X00 @ U_orth
+    for _ in range(100):
         perm = rng.permutation(len(Hk))
-        for n, m in (("orthogonal", fit_orthogonal(Hk[perm], H0, rank)), ("affine", fit_affine(Hk[perm], H0, grp))):
-            nulls[n].append(auroc(matched["y"], score(p0, apply_map(matched["X"][key], m)), matched["t"]))
-    weight["shuffled_null_auroc"] = {n: _num(np.mean(v)) for n, v in nulls.items()}
+        P, _, Qt = np.linalg.svd((Xk0[perm] @ U_orth).T @ X0U)
+        m_perm = {"kind": "orthogonal", "mu_k": mu_k, "mu_0": mu_0, "U": U_orth, "R": P @ Qt}
+        nulls_orth.append(auroc(matched["y"], score(p0, apply_map(matched["X"][key], m_perm)), matched["t"]))
+    nulls_aff = []
+    for _ in range(5):
+        perm = rng.permutation(len(Hk))
+        m_aff = fit_affine(Hk[perm], H0, grp)
+        nulls_aff.append(auroc(matched["y"], score(p0, apply_map(matched["X"][key], m_aff)), matched["t"]))
+    weight["shuffled_null_auroc"] = {
+        "orthogonal": _num(np.mean(nulls_orth)),
+        "orthogonal_p95": _num(np.quantile(nulls_orth, 0.95)),
+        "orthogonal_n_perms": len(nulls_orth),
+        "affine": _num(np.mean(nulls_aff)),
+        "affine_n_perms": len(nulls_aff),
+    }
+    weight["orthogonal_explained_var"] = maps["orthogonal"].get("explained_var")
+    weight["geometry"] = {
+        "unbiased_cka": _num(unbiased_linear_cka(H0, Hk)) if len(H0) <= 2000 else _num(
+            unbiased_linear_cka(H0[:2000], Hk[:2000])
+        ),
+        "norm_ratio": _num(norm_ratio(H0, Hk)),
+        "principal_angle_mean_deg": _num(float(np.mean(principal_angles_deg(H0, Hk, min(rank, 32))))),
+    }
 
     same = select_probe(k["same_fit"]["X"], k["same_fit"]["y"], k["same_val"]["X"], k["same_val"]["y"], k["same_val"]["t"])
     refit_verdict = "unavailable"
     if same is not None:
         s_matched = score(same["probe"], matched["X"][same["key"]])
         weight["refit_same"] = on_matched(s_matched)
+        weight["refit_same_layer"] = same["key"][1]
+        weight["signed_cos_same_layer"] = (
+            _num(signed_cosine(p0, same["probe"])) if same["key"] == key else None
+        )
         refit_verdict = weight["refit_same"]["verdict"]
         # Separate text-shift cell: the same refit probe on the model's own text (weights AND text differ from p0).
         testk = sets["k_model_k_text"]

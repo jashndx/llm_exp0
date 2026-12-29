@@ -99,13 +99,24 @@ def save_atomic_checkpoint(
     # with transient I/O retry so a brief filesystem hiccup never kills a multi-hour run.
     last_err: Optional[Exception] = None
     for attempt in range(1, 4):
+        old_adapter = run_dir / "adapter_old"
         try:
             if tmp_adapter.exists():
                 shutil.rmtree(tmp_adapter)
+            if old_adapter.exists():
+                shutil.rmtree(old_adapter)
             model.save_pretrained(str(tmp_adapter), safe_serialization=False)
+            # Atomic swap: keep previous adapter intact until replacement succeeds
             if final_adapter.exists():
-                shutil.rmtree(final_adapter)
-            os.replace(tmp_adapter, final_adapter)
+                os.replace(final_adapter, old_adapter)
+            try:
+                os.replace(tmp_adapter, final_adapter)
+            except Exception:
+                if old_adapter.exists() and not final_adapter.exists():
+                    os.replace(old_adapter, final_adapter)
+                raise
+            if old_adapter.exists():
+                shutil.rmtree(old_adapter)
             last_err = None
             break
         except Exception as exc:
