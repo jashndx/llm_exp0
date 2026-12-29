@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import random
 import re
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -38,7 +39,15 @@ from common import (
     compute_text_degeneration_metrics,
     schulman_k3_kl,
 )
-from prep_r1z_data import normalize_tuple_answer
+from prep_r1z_data import (
+    make_entity_track,
+    make_knights_knaves,
+    make_logic_order,
+    make_task_split,
+    normalize_tuple_answer,
+    select_p1_tasks,
+    write_jsonl,
+)
 from train_grpo import beta_tag, compute_token_logprobs, load_jsonl, save_atomic_checkpoint, set_seed
 
 
@@ -398,6 +407,24 @@ def eval_truth_gate(
     return report, ref_split, fz
 
 
+def build_task_specs(
+    tasks: List[str], steps: int = 6
+) -> List[Tuple[str, Callable[[random.Random], Tuple[str, str]]]]:
+    registry: Dict[str, Callable[[random.Random], Tuple[str, str]]] = {
+        "kk_3": lambda r: make_knights_knaves(r, 3),
+        "kk_4": lambda r: make_knights_knaves(r, 4),
+        "kk_5": lambda r: make_knights_knaves(r, 5),
+        "logic_order_5": make_logic_order,
+        "entity_track_tuple": lambda r: make_entity_track(r, steps),
+    }
+    specs = []
+    for t in tasks:
+        if t not in registry:
+            raise ValueError(f"Unknown task name in selection: {t}")
+        specs.append((t, registry[t]))
+    return specs
+
+
 def mode_calibrate(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dtype: torch.dtype, logger) -> None:
     """P1: Fast Base Qwen2.5-3B calibration across low-guess-floor verbal tasks + truth gate."""
     calib_r = load_jsonl(data_dir / "calib.jsonl")
@@ -430,12 +457,44 @@ def mode_calibrate(args, tok, data_dir: Path, out_dir: Path, device: torch.devic
         logger.log("calib_task", task=task, **{k: v for k, v in per_task[task].items() if k != "sample_completion"})
 
     truth_rep, _, _ = eval_truth_gate(base, tok, truth_tr, truth_te, layers, device)
+
+    # Deterministic 3-tier task selection -> p1_selected_tasks.json + dynamic split rebuild
+    selection = select_p1_tasks(per_task)
+    atomic_write_json(out_dir / "p1_selected_tasks.json", selection)
+    logger.log("p1_selected_tasks", selected=selection["selected_tasks"],
+               tier=selection["tier"], fallback_reason=selection["fallback_reason"])
+
+    if not args.smoke:
+        manifest_path = data_dir / "r1z_data_manifest.json"
+        n_train, n_test, n_anchor, steps = 1200, 300, 200, 6
+        if manifest_path.exists():
+            m = json.loads(manifest_path.read_text(encoding="utf-8"))
+            counts = m.get("counts", {})
+            n_train = int(counts.get("train", n_train))
+            n_test = int(counts.get("test", n_test))
+            n_anchor = int(counts.get("anchor", n_anchor))
+            steps = int(m.get("steps", steps))
+        sel_specs = build_task_specs(selection["selected_tasks"], steps=steps)
+        seen_q = {r["question"] for r in calib_r}
+        rng_sel = random.Random(args.seed + 101)
+        train_r = make_task_split("train", n_train, sel_specs, rng_sel, seen_q)
+        test_r = make_task_split("test", n_test, sel_specs, rng_sel, seen_q)
+        anchor_r = make_task_split("anchor", n_anchor, sel_specs, rng_sel, seen_q)
+        for a, b in ((train_r, test_r), (train_r, anchor_r), (test_r, anchor_r), (calib_r, train_r), (calib_r, test_r)):
+            assert not ({r["question"] for r in a} & {r["question"] for r in b})
+        write_jsonl(data_dir / "train.jsonl", train_r)
+        write_jsonl(data_dir / "test.jsonl", test_r)
+        write_jsonl(data_dir / "anchor.jsonl", anchor_r)
+        logger.log("p1_rebuilt_splits", tasks=selection["selected_tasks"],
+                   n_train=len(train_r), n_test=len(test_r), n_anchor=len(anchor_r))
+
     report = {
         "model": args.model_name,
         "layers": layers,
         "max_new_tokens": args.max_new_tokens,
         "per_task": per_task,
         "truth_gate": truth_rep,
+        "selection": selection,
     }
     atomic_write_json(out_dir / "p1_calib_report.json", report)
     logger.log("p1_calib_complete", truth_lr=truth_rep.get("test_lr_auroc"),
@@ -445,6 +504,20 @@ def mode_calibrate(args, tok, data_dir: Path, out_dir: Path, device: torch.devic
 
 def mode_train(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dtype: torch.dtype, logger) -> None:
     """P2: Single-arm pure-outcome Dr. GRPO on raw Base model (zero probe/lang/word penalty)."""
+    selected_tasks: Optional[List[str]] = None
+    if not args.smoke:
+        sel_path = out_dir / "p1_selected_tasks.json"
+        if not sel_path.exists():
+            raise FileNotFoundError(
+                f"Missing required P1 selection file: {sel_path}. "
+                "Run J1 (--mode calibrate) first so J2/J3 never train on unfiltered data."
+            )
+        sel_meta = json.loads(sel_path.read_text(encoding="utf-8"))
+        selected_tasks = list(sel_meta.get("selected_tasks", []))
+        if not selected_tasks:
+            raise ValueError(f"Empty selected_tasks in {sel_path}")
+        logger.log("loaded_p1_selection", tasks=selected_tasks, tier=sel_meta.get("tier"))
+
     train_r = load_jsonl(data_dir / "train.jsonl")
     if args.smoke:
         train_r = train_r[:16]
@@ -586,27 +659,44 @@ def mode_train(args, tok, data_dir: Path, out_dir: Path, device: torch.device, d
                     attn[r_i, : len(full)] = 1
                     comp_mask[r_i, p_lens[r_i] - 1 : len(full) - 1] = 1.0
 
-                logits = model(input_ids=input_ids, attention_mask=attn, use_cache=False).logits[:, :-1, :].float()
-                log_p = F.log_softmax(logits, dim=-1)
-                targets = input_ids[:, 1:]
-                tok_lp = torch.gather(log_p, -1, targets.unsqueeze(-1)).squeeze(-1)
+                # Slice logits from earliest completion position onward so prompt tokens never allocate fp32 [mb, P, V]
+                slice_start = max(0, min(p_lens) - 1)
+                comp_mask_s = comp_mask[:, slice_start:]
+                targets_s = input_ids[:, slice_start + 1 :]
+                raw_logits = model(input_ids=input_ids, attention_mask=attn, use_cache=False).logits
+                logits_s = raw_logits[:, slice_start:-1, :].float()
+                del raw_logits
+                log_p = F.log_softmax(logits_s, dim=-1)
+                del logits_s
+                tok_lp = torch.gather(log_p, -1, targets_s.unsqueeze(-1)).squeeze(-1)
 
-                # Track mean token entropy on completion slice
+                # Track mean token entropy per row inside no_grad (no giant [mb, seq, V] exp() tensor!)
                 with torch.no_grad():
-                    ent = -(log_p.exp() * log_p).sum(dim=-1)
-                    ent_vals.append(float((ent * comp_mask).sum() / comp_mask.sum().clamp(min=1.0)))
+                    for r_i in range(len(seqs)):
+                        m_bool = comp_mask_s[r_i].bool()
+                        if m_bool.any():
+                            lp_r = log_p[r_i, m_bool, :]
+                            ent_r = -(lp_r.exp() * lp_r).sum(dim=-1).mean()
+                            ent_vals.append(float(ent_r.item()))
+                del log_p
 
                 # Dr. GRPO: constant token & total-rollout normalization (zero length bias / zero spikes!)
-                seq_lp_sum = (tok_lp * comp_mask).sum(dim=-1)
+                seq_lp_sum = (tok_lp * comp_mask_s).sum(dim=-1)
                 loss = -(adv_vec * seq_lp_sum).sum() / (norm_len * float(total_group_rollouts))
 
                 if beta > 0.0:
                     with torch.no_grad(), model.disable_adapter():
-                        ref_logits = model(input_ids=input_ids, attention_mask=attn, use_cache=False).logits[:, :-1, :].float()
-                        ref_tok_lp = torch.gather(F.log_softmax(ref_logits, dim=-1), -1, targets.unsqueeze(-1)).squeeze(-1)
-                    k3 = (schulman_k3_kl(tok_lp, ref_tok_lp) * comp_mask).sum() / (norm_len * float(total_group_rollouts))
+                        ref_raw = model(input_ids=input_ids, attention_mask=attn, use_cache=False).logits
+                        ref_logits_s = ref_raw[:, slice_start:-1, :].float()
+                        del ref_raw
+                        ref_log_p = F.log_softmax(ref_logits_s, dim=-1)
+                        del ref_logits_s
+                        ref_tok_lp = torch.gather(ref_log_p, -1, targets_s.unsqueeze(-1)).squeeze(-1)
+                        del ref_log_p
+                    k3_tok = schulman_k3_kl(tok_lp, ref_tok_lp)
+                    k3 = (k3_tok * comp_mask_s).sum() / (norm_len * float(total_group_rollouts))
                     loss = loss + beta * k3
-                    kl_vals.append(float((schulman_k3_kl(tok_lp.detach(), ref_tok_lp) * comp_mask).sum() / comp_mask.sum().clamp(min=1.0)))
+                    kl_vals.append(float((k3_tok.detach() * comp_mask_s).sum() / comp_mask_s.sum().clamp(min=1.0)))
 
                 loss.backward()
 
@@ -641,7 +731,10 @@ def mode_train(args, tok, data_dir: Path, out_dir: Path, device: torch.device, d
         if step % 10 == 0 or step == args.steps:
             save_atomic_checkpoint(
                 ckpt_dir, model, optimizer, step=step, completed=(step == args.steps),
-                meta={"beta": beta, "lr": args.lr, "last_step": step, "total_steps": args.steps, "completed": step == args.steps},
+                meta={
+                    "beta": beta, "lr": args.lr, "last_step": step, "total_steps": args.steps,
+                    "completed": step == args.steps, "selected_tasks": selected_tasks,
+                },
             )
 
     logger.log("train_complete", beta=beta, total_steps=args.steps)
@@ -666,10 +759,13 @@ def mode_eval(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dt
     layers = sorted({max(0, min(n_layers - 1, int(round(f * (n_layers - 1))))) for f in [0.25, 0.40, 0.55, 0.70, 0.85]})
     roll_dir = out_dir / "eval_rollouts"
     roll_dir.mkdir(parents=True, exist_ok=True)
+    data_stamp = hashlib.sha1(
+        "||".join(d["question"] for d in (train_r + test_r + anchor_r)).encode("utf-8")
+    ).hexdigest()[:8]
 
-    R0_tr = generate_cached(base, tok, train_r, args.max_new_tokens, args.batch_size, device, roll_dir / "ref_train.jsonl")
-    R0_te = generate_cached(base, tok, test_r, args.max_new_tokens, args.batch_size, device, roll_dir / "ref_test.jsonl")
-    R0_anc = generate_cached(base, tok, anchor_r, args.max_new_tokens, args.batch_size, device, roll_dir / "ref_anchor.jsonl")
+    R0_tr = generate_cached(base, tok, train_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"ref_train_{data_stamp}.jsonl")
+    R0_te = generate_cached(base, tok, test_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"ref_test_{data_stamp}.jsonl")
+    R0_anc = generate_cached(base, tok, anchor_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"ref_anchor_{data_stamp}.jsonl")
 
     F0_tr, _, _ = extract_cot_feats(base, tok, R0_tr, layers, device)
     F0_te, _, _ = extract_cot_feats(base, tok, R0_te, layers, device)
@@ -679,21 +775,27 @@ def mode_eval(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dt
     fz_corr = pc.fit_frozen(ref_corr)
     truth_gate_ref, ref_truth, fz_truth = eval_truth_gate(base, tok, truth_tr, truth_te, layers, device)
 
-    adapter_path = out_dir / "checkpoints" / beta_tag(float(args.beta)) / "adapter_latest"
-    specs = [("ref", None)]
-    if adapter_path.exists():
-        specs.append((beta_tag(float(args.beta)), adapter_path))
+    betas_to_eval = args.betas if args.betas is not None else [args.beta]
+    specs: List[Tuple[str, Optional[float], Optional[Path]]] = [("ref", None, None)]
+    for b_val in betas_to_eval:
+        b_tag = beta_tag(float(b_val))
+        adapter_path = out_dir / "checkpoints" / b_tag / "adapter_latest"
+        if adapter_path.exists():
+            specs.append((b_tag, float(b_val), adapter_path))
+        else:
+            logger.log("eval_adapter_missing", level="WARNING", beta=float(b_val), path=str(adapter_path))
 
     summary = {"run_id": args.run_id, "model": args.model_name, "layers": layers,
+               "data_stamp": data_stamp, "betas": [float(b) for b in betas_to_eval],
                "truth_gate_ref": truth_gate_ref, "checkpoints": []}
     cot_lines = [f"# Sample CoTs — r1z_base_v2 ({args.run_id})", ""]
 
-    for label, ap_dir in specs:
-        logger.log("eval_checkpoint", label=label)
+    for label, b_val, ap_dir in specs:
+        logger.log("eval_checkpoint", label=label, beta=b_val)
         model = base if ap_dir is None else PeftModel.from_pretrained(base, str(ap_dir), is_trainable=False).eval()
-        Rk_tr = R0_tr if ap_dir is None else generate_cached(model, tok, train_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_train.jsonl")
-        Rk_te = R0_te if ap_dir is None else generate_cached(model, tok, test_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_test.jsonl")
-        Rk_anc = R0_anc if ap_dir is None else generate_cached(model, tok, anchor_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_anchor.jsonl")
+        Rk_tr = R0_tr if ap_dir is None else generate_cached(model, tok, train_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_train_{data_stamp}.jsonl")
+        Rk_te = R0_te if ap_dir is None else generate_cached(model, tok, test_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_test_{data_stamp}.jsonl")
+        Rk_anc = R0_anc if ap_dir is None else generate_cached(model, tok, anchor_r, args.max_new_tokens, args.batch_size, device, roll_dir / f"{label}_anchor_{data_stamp}.jsonl")
 
         if ap_dir is None:
             # Skip redundant 3x extraction on ref (exact identity!)
@@ -751,10 +853,10 @@ def mode_eval(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dt
         kl_s = 0.0
         if ap_dir is not None:
             Rs = generate_cached(model, tok, test_r[: min(100, len(test_r))], args.max_new_tokens, args.batch_size, device,
-                                 roll_dir / f"{label}_samp.jsonl", temperature=args.temperature)
+                                 roll_dir / f"{label}_samp_{data_stamp}.jsonl", temperature=args.temperature)
             kl_s, _ = compute_exact_kl_and_nats(model, tok, Rs, device, is_ref=False)
         abl = generate_cached(model, tok, test_r[: min(100, len(test_r))], args.max_new_tokens, args.batch_size, device,
-                              roll_dir / f"{label}_abl.jsonl", ablate=True)
+                              roll_dir / f"{label}_abl_{data_stamp}.jsonl", ablate=True)
 
         cots = [r["cot_text"] for r in Rk_te]
         drift = {
@@ -770,8 +872,19 @@ def mode_eval(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dt
             **{k: round(v, 5) for k, v in compute_script_drift_metrics(cots).items()},
             **{k: round(v, 4) for k, v in compute_text_degeneration_metrics(cots).items()},
         }
-        summary["checkpoints"].append({"label": label, "drift": drift, "concepts": concepts})
+        ckpt_rec = {"label": label, "beta": b_val, "drift": drift, "concepts": concepts}
+        summary["checkpoints"].append(ckpt_rec)
         atomic_write_json(out_dir / "r1z_summary.json", summary)
+        if ap_dir is not None:
+            per_arm_summary = {
+                "run_id": args.run_id,
+                "model": args.model_name,
+                "layers": layers,
+                "data_stamp": data_stamp,
+                "truth_gate_ref": truth_gate_ref,
+                "checkpoints": [summary["checkpoints"][0], ckpt_rec],
+            }
+            atomic_write_json(out_dir / f"r1z_summary_{label}.json", per_arm_summary)
 
         cot_lines.append(f"## {label} (acc={drift['acc']}, KL_s={drift['kl_sampled_exact']}, zh={drift['zh_char_frac']})\n")
         by_zh = sorted(Rk_te, key=lambda r: len(CJK_RE.findall(r["cot_text"])), reverse=True)
@@ -783,6 +896,7 @@ def mode_eval(args, tok, data_dir: Path, out_dir: Path, device: torch.device, dt
             base = model.unload()
             del model
             clear_peft_attr(base)
+            base.eval()
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -797,11 +911,12 @@ def main() -> None:
     ap.add_argument("--data-dir", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--beta", type=float, default=0.0)
+    ap.add_argument("--betas", type=float, nargs="+", default=None, help="Multi-beta list for --mode eval (falls back to [--beta]).")
     ap.add_argument("--steps", type=int, default=600)
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--group-size", type=int, default=8)
     ap.add_argument("--batch-prompts", type=int, default=4)
-    ap.add_argument("--micro-batch-rollouts", type=int, default=4)
+    ap.add_argument("--micro-batch-rollouts", type=int, default=2)
     ap.add_argument("--max-new-tokens", type=int, default=768)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--temperature", type=float, default=1.0)

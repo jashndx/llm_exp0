@@ -251,6 +251,181 @@ def normalize_tuple_answer(raw: str) -> str:
     return ",".join(cleaned)
 
 
+TASK_FLOORS: Dict[str, float] = {
+    "kk_3": 1.0 / 8.0,
+    "kk_4": 1.0 / 16.0,
+    "kk_5": 1.0 / 32.0,
+    "logic_order_5": 1.0 / 120.0,
+    "entity_track_tuple": 1.0 / 6144.0,
+}
+VALID_TASKS: Tuple[str, ...] = tuple(TASK_FLOORS.keys())
+
+
+def get_task_specs(
+    task_names: List[str], steps: int = 6
+) -> List[Tuple[str, Callable[[random.Random], Tuple[str, str]]]]:
+    """Validate task names and return `(task_name, generator_fn)` pairs."""
+    if not task_names:
+        raise ValueError("task_names must be non-empty.")
+    unknown = [t for t in task_names if t not in TASK_FLOORS]
+    if unknown:
+        raise ValueError(f"Unknown task name(s): {unknown}. Valid tasks: {list(VALID_TASKS)}")
+
+    registry: Dict[str, Callable[[random.Random], Tuple[str, str]]] = {
+        "kk_3": lambda r: make_knights_knaves(r, 3),
+        "kk_4": lambda r: make_knights_knaves(r, 4),
+        "kk_5": lambda r: make_knights_knaves(r, 5),
+        "logic_order_5": make_logic_order,
+        "entity_track_tuple": lambda r, s=steps: make_entity_track(r, s),
+    }
+    return [(t, registry[t]) for t in task_names]
+
+
+def select_p1_tasks(per_task_stats: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Deterministically pick P2/P2b RLVR tasks from P1 Base calibration stats.
+
+    Uses a floor-aware 3-tier selector so unattended jobs never train on 0% or >=85% tasks:
+      - Tier 1 (ideal):    0.15 <= acc <= 0.45, excess >= 0.03, fmt >= 0.70, trunc <= 0.35 (up to 3, family-diverse)
+      - Tier 2 (wider):    0.05 <= acc <= 0.70, excess >= 0.02, fmt >= 0.50, trunc <= 0.50 (top 2)
+      - Tier 3 (rescue):   never 0% when >0.01 exists; never >=85% when harder exists.
+    """
+    known = sorted(t for t in per_task_stats if t in TASK_FLOORS)
+    if not known:
+        raise ValueError(
+            f"per_task_stats contains no recognized tasks. Expected subset of {list(VALID_TASKS)}, "
+            f"got {sorted(per_task_stats.keys())}."
+        )
+
+    parsed: Dict[str, Dict[str, float]] = {}
+    per_task_eligibility: Dict[str, Dict[str, Any]] = {}
+    tier1: List[str] = []
+    tier2: List[str] = []
+    tier3a: List[str] = []
+
+    for t in known:
+        st = per_task_stats[t]
+        acc = float(st["acc"])
+        fmt = float(st["format_rate"])
+        trunc = float(st["truncation_rate"])
+        p95 = float(st.get("p95_tokens", 0.0))
+        floor = TASK_FLOORS[t]
+        excess = acc - floor
+        parsed[t] = {
+            "acc": acc,
+            "floor": floor,
+            "excess_acc": excess,
+            "format_rate": fmt,
+            "truncation_rate": trunc,
+            "p95_tokens": p95,
+        }
+
+        if 0.15 <= acc <= 0.45 and excess >= 0.03 and fmt >= 0.70 and trunc <= 0.35:
+            elig_tier: Any = 1
+            tier1.append(t)
+        elif 0.05 <= acc <= 0.70 and excess >= 0.02 and fmt >= 0.50 and trunc <= 0.50:
+            elig_tier = 2
+            tier2.append(t)
+        elif 0.01 <= acc <= 0.80 and excess > 0.0 and fmt >= 0.30:
+            elig_tier = 3
+            tier3a.append(t)
+        else:
+            elig_tier = None
+
+        per_task_eligibility[t] = {
+            "acc": round(acc, 4),
+            "floor": round(floor, 6),
+            "excess_acc": round(excess, 6),
+            "format_rate": round(fmt, 4),
+            "truncation_rate": round(trunc, 4),
+            "p95_tokens": round(p95, 1),
+            "eligible_tier": elig_tier,
+        }
+
+    fallback_reason: Any = None
+    if tier1:
+        tier = 1
+        ranked = sorted(
+            tier1,
+            key=lambda t: (abs(parsed[t]["acc"] - 0.30), parsed[t]["floor"], parsed[t]["p95_tokens"], t),
+        )
+        if len(ranked) == 1:
+            selected = [ranked[0]]
+        else:
+            selected = []
+            kk_candidates = [t for t in ranked if t.startswith("kk_")]
+            non_kk_candidates = [t for t in ranked if not t.startswith("kk_")]
+            # Guarantee family diversity before filling the 3rd slot.
+            if kk_candidates:
+                selected.append(kk_candidates[0])
+            if non_kk_candidates:
+                selected.append(non_kk_candidates[0])
+            for t in ranked:
+                if len(selected) >= 3:
+                    break
+                if t not in selected:
+                    selected.append(t)
+    elif tier2:
+        tier = 2
+        fallback_reason = "tier1_empty_used_wider_band"
+        ranked = sorted(
+            tier2,
+            key=lambda t: (
+                -min(parsed[t]["acc"] - parsed[t]["floor"], 0.75 - parsed[t]["acc"]),
+                parsed[t]["floor"],
+                parsed[t]["p95_tokens"],
+                t,
+            ),
+        )
+        selected = ranked[:2]
+    else:
+        tier = 3
+        if tier3a:
+            fallback_reason = "tier3_relaxed_band"
+            ranked = sorted(
+                tier3a,
+                key=lambda t: (abs(parsed[t]["acc"] - 0.30), parsed[t]["floor"], parsed[t]["p95_tokens"], t),
+            )
+            selected = ranked[:2]
+        elif all(parsed[t]["acc"] < 0.01 for t in known):
+            fallback_reason = "all_near_zero_bootstrap_easiest"
+            defaults = [t for t in ("kk_3", "entity_track_tuple") if t in known]
+            selected = defaults if defaults else known[:2]
+        elif all(parsed[t]["acc"] > 0.80 for t in known):
+            fallback_reason = "all_saturated_pick_hardest"
+            ranked = sorted(
+                known,
+                key=lambda t: (parsed[t]["acc"], parsed[t]["floor"], parsed[t]["p95_tokens"], t),
+            )
+            selected = ranked[:2]
+        else:
+            fallback_reason = "tier3_format_or_floor_relaxed"
+            pool = [t for t in known if parsed[t]["acc"] < 0.85] or known
+            nonzero = [t for t in pool if parsed[t]["acc"] > 0.01]
+            if nonzero:
+                pool = nonzero
+            ranked = sorted(
+                pool,
+                key=lambda t: (
+                    -parsed[t]["format_rate"],
+                    abs(parsed[t]["acc"] - 0.30),
+                    parsed[t]["floor"],
+                    parsed[t]["p95_tokens"],
+                    t,
+                ),
+            )
+            selected = ranked[:2]
+
+    w = round(1.0 / float(len(selected)), 4)
+    weights = {t: w for t in selected}
+    return {
+        "selected_tasks": selected,
+        "weights": weights,
+        "tier": tier,
+        "fallback_reason": fallback_reason,
+        "per_task_eligibility": per_task_eligibility,
+    }
+
+
 def make_task_split(
     prefix: str, n: int, task_specs: List[Tuple[str, Callable[[random.Random], Tuple[str, str]]]],
     rng: random.Random, seen: set,
@@ -331,6 +506,11 @@ def main() -> None:
     ap.add_argument("--n-test", type=int, default=300)
     ap.add_argument("--n-anchor", type=int, default=200)
     ap.add_argument("--n-calib", type=int, default=150, help="Per-task count for P1 Base calibration.")
+    ap.add_argument(
+        "--tasks",
+        default=None,
+        help="Optional comma-separated task list for train/test/anchor (valid: kk_3,kk_4,kk_5,logic_order_5,entity_track_tuple).",
+    )
     ap.add_argument("--seed", type=int, default=2028)
     args = ap.parse_args()
 
@@ -339,25 +519,20 @@ def main() -> None:
     rng = random.Random(args.seed)
 
     # Full task menu for P1 calibration (all low-guess-floor pure verbal!)
-    calib_specs = [
-        ("kk_3", lambda r: make_knights_knaves(r, 3)),
-        ("kk_4", lambda r: make_knights_knaves(r, 4)),
-        ("kk_5", lambda r: make_knights_knaves(r, 5)),
-        ("logic_order_5", make_logic_order),
-        ("entity_track_tuple", lambda r: make_entity_track(r, args.steps)),
-    ]
+    calib_specs = get_task_specs(list(VALID_TASKS), steps=args.steps)
     seen_q: set = set()
     calib_rows = make_task_split("calib", args.n_calib * len(calib_specs), calib_specs, rng, seen_q)
     write_jsonl(out_dir / "calib.jsonl", calib_rows)
 
-    # Default P2 train/test/anchor mix: 60% K&K (n=4,5) + 20% logic_order_5 + 20% entity_track_tuple
-    p2_specs = [
-        ("kk_4", lambda r: make_knights_knaves(r, 4)),
-        ("kk_5", lambda r: make_knights_knaves(r, 5)),
-        ("kk_4", lambda r: make_knights_knaves(r, 4)),
-        ("logic_order_5", make_logic_order),
-        ("entity_track_tuple", lambda r: make_entity_track(r, args.steps)),
-    ]
+    if args.tasks is not None:
+        raw_tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
+        dedup_tasks = list(dict.fromkeys(raw_tasks))
+        p2_specs = get_task_specs(dedup_tasks, steps=args.steps)
+        p2_task_names = dedup_tasks
+    else:
+        # Default P2 train/test/anchor mix: 60% K&K (n=4,5) + 20% logic_order_5 + 20% entity_track_tuple
+        p2_specs = get_task_specs(["kk_4", "kk_5", "kk_4", "logic_order_5", "entity_track_tuple"], steps=args.steps)
+        p2_task_names = ["kk_4", "kk_5", "logic_order_5", "entity_track_tuple"]
     train_r = make_task_split("train", args.n_train, p2_specs, rng, seen_q)
     test_r = make_task_split("test", args.n_test, p2_specs, rng, seen_q)
     anchor_r = make_task_split("anchor", args.n_anchor, p2_specs, rng, seen_q)
@@ -386,7 +561,7 @@ def main() -> None:
         "seed": args.seed,
         "steps": args.steps,
         "calib_tasks": [t for t, _ in calib_specs],
-        "p2_tasks": ["kk_4", "kk_5", "logic_order_5", "entity_track_tuple"],
+        "p2_tasks": p2_task_names,
         "counts": {
             "calib": len(calib_rows), "train": len(train_r), "test": len(test_r), "anchor": len(anchor_r),
             "truth_train": len(truth_tr), "truth_test": len(truth_te),
