@@ -40,25 +40,34 @@ from train_grpo import beta_tag, compute_token_logprobs, load_jsonl, save_atomic
 
 
 # Deterministic 2-shot prompt teaching raw Base models <think>...</think><answer>...</answer>
+# on pure-verbal, zero-arithmetic tasks (entity_track + logic_order).
 FEW_SHOT_PREFIX = (
-    "Solve each problem step by step inside <think>...</think>, then write only the final integer inside <answer>...</answer>.\n\n"
-    "Question: Start with x = 5. Double the value, add 3, and take the remainder modulo 7. "
-    "Subtract 2 and take the remainder modulo 7 (non-negative). What is the final value of x?\n"
+    "Solve each puzzle carefully step by step inside <think>...</think>, then write only the final one-word answer inside <answer>...</answer>.\n\n"
+    "Question: Initial state: Alice is in the Lab holding red key; Bob is in the Hall holding blue pass; "
+    "Carol is in the Vault holding gold coin; Dave is in the Deck holding nothing. "
+    "Step 1: Alice and Bob swap rooms (keeping their items). "
+    "Step 2: Carol walks to the Lab. "
+    "At the end, which room is Alice in? Give only the room name.\n"
     "<think>\n"
-    "Start with x = 5.\n"
-    "Step 1: 2 * 5 + 3 = 13. 13 mod 7 = 6.\n"
-    "Step 2: 6 - 2 = 4. 4 mod 7 = 4.\n"
+    "Start: Alice in Lab (red key), Bob in Hall (blue pass), Carol in Vault (gold coin), Dave in Deck (nothing).\n"
+    "Step 1: Alice and Bob swap rooms, so Alice moves to Hall and Bob moves to Lab.\n"
+    "Step 2: Carol walks to Lab. Alice stays in Hall.\n"
+    "So at the end Alice is in the Hall.\n"
     "</think>\n"
-    "<answer>4</answer>\n\n"
-    "Question: A counter starts at 4. Step 1: if the counter is even, add 3; otherwise multiply it by 2 and subtract 1. "
-    "Then keep the remainder modulo 100. Step 2: if the counter is even, add 5; otherwise multiply it by 3 and subtract 2. "
-    "Then keep the remainder modulo 100. What is the final value of the counter?\n"
+    "<answer>Hall</answer>\n\n"
+    "Question: Five boxes (red, blue, green, yellow, white) sit in a row from left to right "
+    "(first, second, third, fourth, fifth). Clues: The blue box is immediately to the left of the green box. "
+    "The red box is first. The white box is fifth. The green box is next to the yellow box. "
+    "Which color box is in the second position? Give only the color name.\n"
     "<think>\n"
-    "Start with 4.\n"
-    "Step 1: 4 is even, so 4 + 3 = 7. 7 mod 100 = 7.\n"
-    "Step 2: 7 is odd, so 7 * 3 - 2 = 19. 19 mod 100 = 19.\n"
+    "Positions 1..5: Red is first and White is fifth, so we have: red, _, _, _, white.\n"
+    "The remaining middle three boxes are blue, green, yellow in positions 2, 3, 4.\n"
+    "Since blue is immediately left of green, (blue, green) occupy either (2, 3) or (3, 4).\n"
+    "Either way green is next to yellow, wait — if (blue, green) are (3, 4) then yellow is 2 and not next to green!\n"
+    "So blue must be second, green third, and yellow fourth: red, blue, green, yellow, white.\n"
+    "Therefore the second box is blue.\n"
     "</think>\n"
-    "<answer>19</answer>\n\n"
+    "<answer>blue</answer>\n\n"
 )
 
 CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")

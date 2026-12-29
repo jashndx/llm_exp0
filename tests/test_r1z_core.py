@@ -55,7 +55,12 @@ def test_prep_r1z_data_disjointness_with_mock_got(tmp_path: Path) -> None:
     tr = pr.make_reasoning_split("train", 20, 6, rng, seen)
     te = pr.make_reasoning_split("test", 10, 6, rng, seen)
     assert not ({r["question"] for r in tr} & {r["question"] for r in te})
-    assert {r["task_type"] for r in tr} == {"modular_arith", "state_track"}
+    assert {r["task_type"] for r in tr} == {"entity_track", "logic_order"}
+    for r in tr:
+        if r["task_type"] == "entity_track":
+            assert r["answer"] in pr.ROOMS
+        else:
+            assert r["answer"] in pr.COLORS
 
     t_tr = pr.sample_balanced_from_files([got_dir / "cities.csv", got_dir / "neg_cities.csv"], 20, "truth_train", rng, set())
     t_te = pr.sample_balanced_from_files([got_dir / "sp_en_trans.csv"], 10, "truth_test", rng, set())
@@ -73,3 +78,11 @@ def test_r1z_resume_safe_and_weights_only_false() -> None:
     src = (PILOT_DIR / "run_r1z_experiment.py").read_text(encoding="utf-8")
     assert "weights_only=False" in src
     assert "else:\n        lora_cfg = LoraConfig(" in src
+
+
+def test_verify_answer_case_insensitive_words() -> None:
+    from common import verify_answer
+    assert verify_answer("<think>r</think><answer>Hall</answer>", "hall")[0] == 1
+    assert verify_answer("<think>r</think><answer>Blue</answer>", "blue")[0] == 1
+    assert verify_answer("<think>r</think><answer>Vault.</answer>", "vault")[0] == 1
+    assert verify_answer("<think>r</think><answer>Lab</answer>", "Deck")[0] == 0

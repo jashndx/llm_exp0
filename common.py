@@ -88,7 +88,7 @@ def normalize_answer(ans: Optional[str]) -> Optional[str]:
     m = re.fullmatch(r"[+-]?\d+", s.replace(",", ""))
     if m:
         return str(int(m.group(0)))
-    return s
+    return lower
 
 
 def verify_answer(completion_text: str, gold_answer: str) -> Tuple[int, Dict[str, Any]]:

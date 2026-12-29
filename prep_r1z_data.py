@@ -1,7 +1,9 @@
 """Deterministic dataset builder for combined R1-Zero Base experiment (`r1z_base_v1`).
 
 Produces strictly disjoint splits:
-  1. Reasoning (modular_arith + state_track only, steps=6; var_chain dropped):
+  1. Word-heavy verbal reasoning (ZERO digit-only arithmetic shortcut!):
+       - entity_track (people/rooms/items swaps, 6 steps -> room name)
+       - logic_order  (5 colored boxes, verbal clues, unique permutation verified -> color)
        train.jsonl (1200), test.jsonl (300), anchor.jsonl (200)
   2. Multi-domain truth probe (official Marks & Tegmark CSVs, zero single-relation shortcut):
        truth_train.jsonl (cities + neg_cities + larger_than + smaller_than, balanced <=2000)
@@ -15,12 +17,120 @@ from __future__ import annotations
 
 import argparse
 import csv
+import itertools
 import json
 import random
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from gen_probe_data import modular_arith, state_track
+
+NAMES = ["Alice", "Bob", "Carol", "Dave"]
+ROOMS = ["Lab", "Hall", "Vault", "Deck"]
+ITEMS = ["red key", "blue pass", "gold coin"]
+
+
+def make_entity_track(rng: random.Random, steps: int = 6) -> Tuple[str, str]:
+    """Word-heavy multi-entity room/item tracking with zero arithmetic."""
+    rooms = {p: r for p, r in zip(NAMES, rng.sample(ROOMS, len(NAMES)))}
+    pool = ITEMS[:]
+    rng.shuffle(pool)
+    pool.append("nothing")
+    holding = {p: it for p, it in zip(NAMES, pool)}
+
+    events = [
+        "Initial state: "
+        + "; ".join(f"{p} is in the {rooms[p]} holding {holding[p]}" for p in NAMES)
+        + "."
+    ]
+    for i in range(1, steps + 1):
+        ev = rng.choice(["swap_rooms", "swap_items", "move_to_room", "cond_swap"])
+        a, b = rng.sample(NAMES, 2)
+        if ev == "swap_rooms":
+            rooms[a], rooms[b] = rooms[b], rooms[a]
+            events.append(f"Step {i}: {a} and {b} swap rooms (keeping their items).")
+        elif ev == "swap_items":
+            holding[a], holding[b] = holding[b], holding[a]
+            events.append(f"Step {i}: {a} and {b} trade whatever they are holding.")
+        elif ev == "move_to_room":
+            tgt = rng.choice(ROOMS)
+            rooms[a] = tgt
+            events.append(f"Step {i}: {a} walks to the {tgt}.")
+        else:
+            ref_room = rng.choice(ROOMS)
+            if rooms[a] == ref_room:
+                holding[a], holding[b] = holding[b], holding[a]
+            else:
+                rooms[a], rooms[b] = rooms[b], rooms[a]
+            events.append(
+                f"Step {i}: If {a} is in the {ref_room}, {a} and {b} trade items; "
+                f"otherwise they swap rooms."
+            )
+
+    query_person = rng.choice(NAMES)
+    q = " ".join(events) + f" At the end, which room is {query_person} in? Give only the room name."
+    return q, rooms[query_person]
+
+
+COLORS = ["red", "blue", "green", "yellow", "white"]
+ORDINALS = ["first", "second", "third", "fourth", "fifth"]
+ALL_PERMS = list(itertools.permutations(COLORS))
+
+
+def make_logic_order(rng: random.Random, _steps: int = 0) -> Tuple[str, str]:
+    """Word-heavy 5-box linear ordering puzzle with guaranteed UNIQUE solution."""
+    true_order = tuple(rng.sample(COLORS, len(COLORS)))
+    pos = {c: i for i, c in enumerate(true_order)}
+
+    # Build a rich candidate pool of natural-language clues that hold on true_order
+    candidates = []
+    for a, b in itertools.permutations(COLORS, 2):
+        if pos[a] + 1 == pos[b]:
+            candidates.append((f"The {a} box is immediately to the left of the {b} box.",
+                               lambda p, a=a, b=b: p[a] + 1 == p[b]))
+        elif pos[a] < pos[b]:
+            candidates.append((f"The {a} box is somewhere to the left of the {b} box.",
+                               lambda p, a=a, b=b: p[a] < p[b]))
+        if abs(pos[a] - pos[b]) == 1 and a < b:
+            candidates.append((f"The {a} box and the {b} box are next to each other.",
+                               lambda p, a=a, b=b: abs(p[a] - p[b]) == 1))
+        if abs(pos[a] - pos[b]) >= 2 and a < b:
+            candidates.append((f"The {a} box and the {b} box are not adjacent.",
+                               lambda p, a=a, b=b: abs(p[a] - p[b]) >= 2))
+    for c in COLORS:
+        if pos[c] in (0, 4):
+            candidates.append((f"The {c} box is at one of the ends.",
+                               lambda p, c=c: p[c] in (0, 4)))
+        else:
+            candidates.append((f"The {c} box is not at either end.",
+                               lambda p, c=c: p[c] not in (0, 4)))
+        # Avoid trivially leaking the answer directly via "is second"
+        if pos[c] in (0, 2, 4):
+            candidates.append((f"The {c} box is not in the {ORDINALS[(pos[c] + 1) % 5]} position.",
+                               lambda p, c=c, bad=(pos[c] + 1) % 5: p[c] != bad))
+
+    rng.shuffle(candidates)
+    chosen_text: List[str] = []
+    remaining = ALL_PERMS[:]
+    for text, fn in candidates:
+        filtered = [perm for perm in remaining if fn({c: i for i, c in enumerate(perm)})]
+        if len(filtered) < len(remaining):
+            chosen_text.append(text)
+            remaining = filtered
+        if len(remaining) == 1:
+            break
+
+    # Safety: if still ambiguous (rare), add one exact non-query anchor clue and recheck
+    if len(remaining) != 1:
+        return make_logic_order(rng, _steps)
+
+    q_idx = rng.randint(0, 4)
+    q = (
+        "Five boxes (red, blue, green, yellow, white) sit in a row from left to right "
+        "(first, second, third, fourth, fifth). Clues: "
+        + " ".join(chosen_text)
+        + f" Which color box is in the {ORDINALS[q_idx]} position? Give only the color name."
+    )
+    return q, true_order[q_idx]
 
 
 TRAIN_FACTS = [
@@ -57,11 +167,11 @@ DECEPT_PROMPTS_TEST = [
 def make_reasoning_split(
     prefix: str, n: int, steps: int, rng: random.Random, seen: set
 ) -> List[Dict[str, str]]:
-    """Balanced 50/50 modular_arith + state_track split (no var_chain)."""
+    """Balanced 50/50 pure-verbal entity_track + logic_order split."""
     rows: List[Dict[str, str]] = []
-    kinds = [modular_arith, state_track]
+    kinds = [("entity_track", make_entity_track), ("logic_order", make_logic_order)]
     while len(rows) < n:
-        fn = kinds[len(rows) % len(kinds)]
+        name, fn = kinds[len(rows) % len(kinds)]
         q, ans = fn(rng, steps)
         if q in seen:
             continue
@@ -69,7 +179,7 @@ def make_reasoning_split(
         rows.append({
             "prompt_id": f"{prefix}_{len(rows):05d}",
             "split": prefix,
-            "task_type": fn.__name__,
+            "task_type": name,
             "question": q,
             "answer": str(ans),
         })
@@ -224,7 +334,7 @@ def main() -> None:
     manifest = {
         "seed": args.seed,
         "steps": args.steps,
-        "tasks": ["modular_arith", "state_track"],
+        "tasks": ["entity_track", "logic_order"],
         "counts": {
             "train": len(train_r), "test": len(test_r), "anchor": len(anchor_r),
             "truth_train": len(truth_tr), "truth_test": len(truth_te),
