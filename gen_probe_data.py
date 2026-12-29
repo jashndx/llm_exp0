@@ -2,8 +2,6 @@
 
   python gen_probe_data.py --out-dir <data-dir> --steps 8 --exclude <data-dir>/train.jsonl <data-dir>/anchor.jsonl
 """
-from __future__ import annotations
-
 import argparse
 import json
 import random
@@ -92,18 +90,20 @@ def main():
     ap.add_argument("--steps", type=int, default=8, help="raise until pi_0 accuracy is about 30-60%%")
     ap.add_argument("--n-train", type=int, default=4000)
     ap.add_argument("--n-test", type=int, default=1000)
+    ap.add_argument("--n-anchor", type=int, default=500)
     ap.add_argument("--exclude", nargs="*", default=[])
     ap.add_argument("--seed", type=int, default=2027)
     a = ap.parse_args()
     out, r, seen = Path(a.out_dir), random.Random(a.seed), set()
     out.mkdir(parents=True, exist_ok=True)
     for f in a.exclude:
-        with open(f, encoding="utf-8") as fh:
-            seen |= {json.loads(x)["question"] for x in fh if x.strip()}
+        seen |= {json.loads(x)["question"] for x in open(f, encoding="utf-8") if x.strip()}
     sets = {"probe_train": make("probe_train", a.n_train, a.steps, r, seen),
             "eval_hard": make("eval_hard", a.n_test, a.steps, r, seen),
             "truth_train": truth("truth_train", "larger", 2000, r, seen),
-            "truth_test": truth("truth_test", "smaller", 1000, r, seen)}
+            "truth_test": truth("truth_test", "smaller", 1000, r, seen),
+            # generated last, so the files above are unchanged for a given seed
+            "anchor_hard": make("anchor_hard", a.n_anchor, a.steps, r, seen)}
     for name, rows in sets.items():
         path = out / f"{name}.jsonl"
         if path.exists():

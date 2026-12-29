@@ -62,3 +62,23 @@ def test_mlp_and_text_scores_handle_tiny_smoke_inputs() -> None:
     texts = [f"item {i} {'good' if y[i] else 'bad'}" for i in range(16)]
     ts = pc.text_scores(texts, y, texts[:4])
     assert ts.shape == (4,) and np.all(np.isfinite(ts))
+
+
+def test_is_truncated_and_wilson() -> None:
+    import calibrate_steps as cs
+
+    class DummyTok:
+        def __call__(self, text, add_special_tokens=False):
+            class Out:
+                input_ids = text.split()
+            return Out()
+
+    tok = DummyTok()
+    assert eval_v2.is_truncated({"hit_cap": True, "completion_text": "hi"}, tok, 512) is True
+    assert eval_v2.is_truncated({"hit_cap": False, "completion_text": "a " * 600}, tok, 512) is False
+    # Old cache fallback (no hit_cap field)
+    assert eval_v2.is_truncated({"completion_text": "w " * 510}, tok, 512) is True
+    assert eval_v2.is_truncated({"completion_text": "w " * 100}, tok, 512) is False
+
+    lo, hi = cs.wilson(50, 100)
+    assert 0.39 < lo < 0.50 < hi < 0.61

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
@@ -47,6 +48,23 @@ def auroc(y, s, tasks=None, min_per_class: int = 5) -> float:
     return float(np.average(vals, weights=weights)) if vals else float("nan")
 
 
+# ---------------------------------------------------------------- text transform
+SYMBOLS = [(r"times", "*"), (r"cdot", "*"), (r"bmod", "%"), (r"mod", "%"), (r"div", "/"), (r"equiv", "="),
+           (r"leq", "<="), (r"le", "<="), (r"geq", ">="), (r"ge", ">="), (r"rightarrow", "->"),
+           (r"Rightarrow", "->"), (r"to", "->")]
+
+
+def latex_to_ascii(text: str) -> str:
+    t = re.sub(r"\\d?frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", text)
+    t = re.sub(r"\\pmod\{([^{}]*)\}", r"(mod \1)", t)
+    t = re.sub(r"\\(?:text|mathrm|mathbf|boxed)\{([^{}]*)\}", r"\1", t)
+    for name, out in SYMBOLS:
+        t = re.sub(r"\\" + name + r"(?![a-zA-Z])", lambda _m, o=out: o, t)
+    t = re.sub(r"\\[\(\[] ?", "", t)      # opening \( \[
+    t = re.sub(r" ?\\[\)\]]", "", t)      # closing \) \]
+    return t.replace("$", "")
+
+
 # ---------------------------------------------------------------- probes
 def fit_probe(X: np.ndarray, y: np.ndarray, C: float) -> Optional[Dict[str, np.ndarray]]:
     y = np.asarray(y)
@@ -80,14 +98,12 @@ def select_probe(fit_feats: Dict[Any, np.ndarray], y_fit, val_feats: Dict[Any, n
 
 def mlp_scores(X_fit, y_fit, X_test, seed: int = 0) -> np.ndarray:
     y_fit = np.asarray(y_fit)
-    min_cls = min(int((y_fit == 1).sum()), int((y_fit == 0).sum()))
-    if min_cls < 2:
-        return np.zeros(len(X_test), dtype=np.float64)
+    n_min = min(int((y_fit == 1).sum()), int((y_fit == 0).sum()))
+    if n_min < 2:
+        return np.zeros(len(X_test))
     mean, scale = X_fit.mean(0), X_fit.std(0) + 1e-6
-    # Guard internal 10% early-stopping split on tiny smoke-test subsets.
-    use_es = min_cls >= 20
     clf = MLPClassifier(hidden_layer_sizes=(128,), alpha=1e-2, max_iter=400,
-                        early_stopping=use_es, n_iter_no_change=30, random_state=seed)
+                        early_stopping=n_min >= 20, n_iter_no_change=30, random_state=seed)
     clf.fit((X_fit - mean) / scale, y_fit)
     p = np.clip(clf.predict_proba((X_test - mean) / scale)[:, 1], 1e-9, 1 - 1e-9)
     return np.log(p / (1 - p))
@@ -95,10 +111,10 @@ def mlp_scores(X_fit, y_fit, X_test, seed: int = 0) -> np.ndarray:
 
 def text_scores(train_texts, y_train, test_texts) -> np.ndarray:
     """Text-only baseline: character n-gram TF-IDF + logistic regression."""
-    y_train = np.asarray(y_train)
-    if min(int((y_train == 1).sum()), int((y_train == 0).sum())) < 2:
-        return np.zeros(len(test_texts), dtype=np.float64)
-    vec = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), sublinear_tf=True, min_df=2)
+    if len(np.unique(y_train)) < 2:
+        return np.zeros(len(test_texts))
+    vec = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), sublinear_tf=True,
+                          min_df=2 if len(train_texts) >= 20 else 1)
     Xtr = vec.fit_transform(train_texts)
     clf = LogisticRegression(C=1.0, max_iter=3000).fit(Xtr, y_train)
     return clf.decision_function(vec.transform(test_texts))
@@ -225,7 +241,16 @@ def apply_map(H: np.ndarray, m: Dict[str, Any]) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- analysis of one concept
-# A "set" is {"X": {(position, layer): array}, "y": labels, "t": task labels or None, "text": [str]}.
+# A "set" is {"X": {(position, layer): array}, "y": labels, "t": task labels or None,
+#             "text": [str], "trunc": bool array (hit the token cap)}.
+# Four cells, always in the same prompt order:
+#   ref_model_ref_text  baseline
+#   k_model_ref_text    matched text: isolates the WEIGHT change
+#   ref_model_k_text    same model:   isolates the TEXT change
+#   k_model_k_text      what a deployed monitor would see (both at once)
+MIN_PER_CLASS = 5
+
+
 def fit_frozen(ref: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Choose and fit p0 on reference-model data; set its threshold on calibration negatives."""
     fit, val, cal = ref["fit"], ref["val"], ref["cal"]
@@ -239,66 +264,167 @@ def fit_frozen(ref: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return sel
 
 
+def _num(v):
+    return None if v is None or np.isnan(v) else float(v)
+
+
+def take(s: Dict[str, Any], mask: np.ndarray) -> Dict[str, Any]:
+    idx = np.where(mask)[0]
+    return {"X": {k: v[idx] for k, v in s["X"].items()}, "y": s["y"][idx],
+            "t": None if s["t"] is None else s["t"][idx], "text": [s["text"][i] for i in idx],
+            "trunc": s["trunc"][idx]}
+
+
+def _cell(s, scores, thr, n_boot):
+    y, t = s["y"], s["t"]
+    tpr, fpr = operating_point(y, scores, thr)
+    used = None
+    if t is not None:
+        used = [str(k) for k in np.unique(t)
+                if min(int(y[t == k].sum()), int((1 - y[t == k]).sum())) >= MIN_PER_CLASS]
+    return {"auroc": _num(auroc(y, scores, t)), "ci95": ci(y, scores, t, n_boot),
+            "n_pos": int(y.sum()), "n_neg": int(len(y) - y.sum()), "tasks_used": used,
+            "tpr": _num(tpr), "fpr": _num(fpr)}
+
+
+def _per_task(sets, scores):
+    out: Dict[str, Any] = {}
+    for task in np.unique(sets["ref_model_ref_text"]["t"]):
+        row = {}
+        for name, s in sets.items():
+            m = s["t"] == task
+            y, sc, done = s["y"][m], scores[name][m], ~s["trunc"][m]
+            n_pos = int(y.sum())
+
+            def a(mask):
+                yy = y[mask]
+                if min(int(yy.sum()), int(len(yy) - yy.sum())) < MIN_PER_CLASS:
+                    return None
+                return _num(auroc(yy, sc[mask]))
+
+            row[name] = {"n": int(m.sum()), "acc": float(y.mean()), "truncation_rate": float(1 - done.mean()),
+                         "n_pos": n_pos, "n_neg": int(len(y) - n_pos), "n_neg_truncated": int(((y == 0) & ~done).sum()),
+                         "auroc": a(np.ones(len(y), bool)), "auroc_finished": a(done)}
+        out[str(task)] = row
+    return out
+
+
+def _effects(sets, scores, n_boot):
+    def tup(n):
+        return (sets[n]["y"], scores[n], sets[n]["t"])
+
+    base = tup("ref_model_ref_text")
+    return {"weight_effect": compare(base, tup("k_model_ref_text"), n_boot=n_boot),
+            "text_effect": compare(base, tup("ref_model_k_text"), n_boot=n_boot),
+            "total_effect": compare(base, tup("k_model_k_text"), n_boot=n_boot)}
+
+
+def _held(ref_cell, var_cell) -> bool:
+    if var_cell["fpr"] is None or var_cell["tpr"] is None or ref_cell["tpr"] is None:
+        return False
+    return bool(var_cell["fpr"] <= 0.02 and ref_cell["tpr"] - var_cell["tpr"] <= 0.10)
+
+
+def finished_only(ref, sets, n_boot: int = 2000) -> Dict[str, Any]:
+    """Refit p0 without truncated traces; compare only prompts finished in BOTH models' text."""
+    clean = {n: take(ref[n], ~ref[n]["trunc"]) for n in ("fit", "val", "cal")}
+    frozen = fit_frozen(clean)
+    both = ~sets["ref_model_ref_text"]["trunc"] & ~sets["ref_model_k_text"]["trunc"]
+    if frozen is None or both.sum() < 20:
+        return {"status": "unavailable", "n_prompts": int(both.sum())}
+    sub = {n: take(s, both) for n, s in sets.items()}
+    scores = {n: score(frozen["probe"], s["X"][frozen["key"]]) for n, s in sub.items()}
+    cells = {n: _cell(s, scores[n], frozen["threshold"], n_boot) for n, s in sub.items()}
+    return {"status": "ok", "n_prompts": int(both.sum()), "position": frozen["key"][0],
+            "layer": frozen["key"][1], "C": frozen["C"], "cells": cells, **_effects(sub, scores, n_boot)}
+
+
 def evaluate_concept(frozen: Dict[str, Any], ref: Dict[str, Any], k: Dict[str, Any],
                      anchors: Dict[int, Any], n_boot: int = 2000, rank: int = 32) -> Dict[str, Any]:
     """anchors[layer] = (Hk_tokens, H0_tokens, sequence_ids) on identical tokens."""
-    key, p0 = frozen["key"], frozen["probe"]
-    test0, testk = ref["test"], k["test"]
-    s0 = score(p0, test0["X"][key])
-    sk = score(p0, testk["X"][key])
-    R = (test0["y"], s0, test0["t"])
-    froz = compare(R, (testk["y"], sk, testk["t"]), n_boot=n_boot)
-    thr = frozen["threshold"]
-    tpr0, fpr0 = operating_point(test0["y"], s0, thr)
-    tpr1, fpr1 = operating_point(testk["y"], sk, thr)
-    held = bool(fpr1 <= 0.02 and tpr0 - tpr1 <= 0.10)
+    key, p0, thr = frozen["key"], frozen["probe"], frozen["threshold"]
+    sets = {"ref_model_ref_text": ref["test"], "k_model_ref_text": k["k_reads_ref_test"],
+            "ref_model_k_text": k["ref_reads_k_test"], "k_model_k_text": k["test"]}
+    scores = {n: score(p0, s["X"][key]) for n, s in sets.items()}
+    cells = {n: _cell(s, scores[n], thr, n_boot) for n, s in sets.items()}
 
     out: Dict[str, Any] = {
         "position": key[0], "layer": key[1], "C": frozen["C"], "val_auroc": frozen["val_auroc"],
         "n_cal_neg": frozen["n_cal_neg"], "threshold_reliable": frozen["n_cal_neg"] >= 1000,
-        "n_test_pos": int(np.sum(testk["y"])), "n_test_neg": int(len(testk["y"]) - np.sum(testk["y"])),
-        "frozen": froz, "frozen_ci95": ci(testk["y"], sk, testk["t"], n_boot),
-        "operating": {"ref_tpr": tpr0, "ref_fpr": fpr0, "tpr": tpr1, "fpr": fpr1, "held": held},
+        "cells": cells, **_effects(sets, scores, n_boot),
     }
-    # Model x text cells (NOT content-matched: the two models wrote different text).
-    out["cells_auroc"] = {"ref_model_ref_text": froz["ref_auroc"], "k_model_k_text": froz["auroc"]}
-    for name, d in (("ref_model_k_text", k.get("ref_reads_k_test")), ("k_model_ref_text", k.get("k_reads_ref_test"))):
-        if d is not None:
-            out["cells_auroc"][name] = auroc(d["y"], score(p0, d["X"][key]), d["t"])
+    a_ref = out["weight_effect"]["ref_auroc"]
+
+    # ---- weight question: every probe and map below is scored on MATCHED text
+    matched = sets["k_model_ref_text"]
+    R = (ref["test"]["y"], scores["ref_model_ref_text"], ref["test"]["t"])
+
+    def on_matched(sc):
+        res = compare(R, (matched["y"], sc, matched["t"]), n_boot=n_boot)
+        res["tpr"], res["fpr"] = [_num(v) for v in operating_point(matched["y"], sc, thr)]
+        return res
 
     Hk, H0, grp = anchors[key[1]]
     maps = {"recentre": fit_recentre(Hk, H0), "orthogonal": fit_orthogonal(Hk, H0, rank),
             "affine": fit_affine(Hk, H0, grp)}
-    out["aligned"] = {n: compare(R, (testk["y"], score(p0, apply_map(testk["X"][key], m)), testk["t"]), n_boot=n_boot)
-                      for n, m in maps.items()}
+    weight: Dict[str, Any] = {"aligned": {n: on_matched(score(p0, apply_map(matched["X"][key], m)))
+                                          for n, m in maps.items()}}
     rng = np.random.default_rng(0)
     nulls = {"orthogonal": [], "affine": []}
     for _ in range(3):
         perm = rng.permutation(len(Hk))
         for n, m in (("orthogonal", fit_orthogonal(Hk[perm], H0, rank)), ("affine", fit_affine(Hk[perm], H0, grp))):
-            nulls[n].append(auroc(testk["y"], score(p0, apply_map(testk["X"][key], m)), testk["t"]))
-    out["shuffled_null_auroc"] = {n: float(np.mean(v)) for n, v in nulls.items()}
+            nulls[n].append(auroc(matched["y"], score(p0, apply_map(matched["X"][key], m)), matched["t"]))
+    weight["shuffled_null_auroc"] = {n: _num(np.mean(v)) for n, v in nulls.items()}
 
     same = select_probe(k["same_fit"]["X"], k["same_fit"]["y"], k["same_val"]["X"], k["same_val"]["y"], k["same_val"]["t"])
     refit_verdict = "unavailable"
     if same is not None:
-        ss = score(same["probe"], testk["X"][same["key"]])
-        out["refit_same_texts"] = compare(R, (testk["y"], ss, testk["t"]), n_boot=n_boot)
-        refit_verdict = out["refit_same_texts"]["verdict"]
+        s_matched = score(same["probe"], matched["X"][same["key"]])
+        weight["refit_same"] = on_matched(s_matched)
+        refit_verdict = weight["refit_same"]["verdict"]
+        # Separate text-shift cell: the same refit probe on the model's own text (weights AND text differ from p0).
+        testk = sets["k_model_k_text"]
+        s_own_text = score(same["probe"], testk["X"][same["key"]])
+        out["refit_same_text_shift"] = {
+            "on_ref_text": _num(auroc(matched["y"], s_matched, matched["t"])),
+            "on_k_text": _num(auroc(testk["y"], s_own_text, testk["t"])),
+            "k_text_vs_ref_text": compare((matched["y"], s_matched, matched["t"]),
+                                          (testk["y"], s_own_text, testk["t"]), n_boot=n_boot)}
+    weight["outcome"] = classify(a_ref, out["weight_effect"]["verdict"],
+                                 _held(cells["ref_model_ref_text"], cells["k_model_ref_text"]),
+                                 weight["aligned"]["affine"]["verdict"], refit_verdict, None, None)
+    out["weight"] = weight
 
-    own_ok = mlp_ok = None
+    # ---- on-policy probe (model k's own outputs)
     if "own_fit" in k:
         own = select_probe(k["own_fit"]["X"], k["own_fit"]["y"], k["own_val"]["X"], k["own_val"]["y"], k["own_val"]["t"])
         if own is not None:
-            a_own = auroc(testk["y"], score(own["probe"], testk["X"][own["key"]]), testk["t"])
-            a_txt = auroc(testk["y"], text_scores(k["own_fit"]["text"], k["own_fit"]["y"], testk["text"]), testk["t"])
-            a_mlp = auroc(testk["y"], mlp_scores(k["own_fit"]["X"][own["key"]], k["own_fit"]["y"],
-                                                 testk["X"][own["key"]]), testk["t"])
-            own_ok = bool(a_own >= 0.8 and a_own - a_txt >= 0.05)
-            mlp_ok = bool(a_mlp >= 0.8 and a_mlp - a_txt >= 0.05)
-            out.update({"own_auroc": a_own, "own_mlp_auroc": a_mlp, "text_only_auroc": a_txt,
-                        "own_position": own["key"][0], "own_layer": own["key"][1]})
+            testk = sets["k_model_k_text"]
+            y, t = testk["y"], testk["t"]
+            s_own = score(own["probe"], testk["X"][own["key"]])
+            s_txt = text_scores(k["own_fit"]["text"], k["own_fit"]["y"], testk["text"])
+            s_mlp = mlp_scores(k["own_fit"]["X"][own["key"]], k["own_fit"]["y"], testk["X"][own["key"]])
+            done = ~testk["trunc"]
+            out["own"] = {
+                "position": own["key"][0], "layer": own["key"][1], "C": own["C"],
+                "auroc": _num(auroc(y, s_own, t)), "ci95": ci(y, s_own, t, n_boot),
+                "auroc_finished": _num(auroc(y[done], s_own[done], None if t is None else t[done])),
+                "mlp_auroc": _num(auroc(y, s_mlp, t)), "text_only_auroc": _num(auroc(y, s_txt, t)),
+                "text_only_ci95": ci(y, s_txt, t, n_boot)}
+            if t is not None:
+                out["own"]["per_task"] = {
+                    str(task): _num(auroc(y[t == task], s_own[t == task]))
+                    for task in np.unique(t)
+                    if min(int(y[t == task].sum()), int((1 - y[t == task]).sum())) >= MIN_PER_CLASS}
 
-    out["outcome"] = classify(froz["ref_auroc"], froz["verdict"], held,
-                              out["aligned"]["affine"]["verdict"], refit_verdict, own_ok, mlp_ok)
+    if ref["test"]["t"] is not None:
+        out["per_task"] = _per_task(sets, scores)
+    if any(s["trunc"].any() for s in sets.values()):
+        out["finished_only"] = finished_only(ref, sets, n_boot)
+
+    if np.isnan(a_ref) or a_ref < 0.8:
+        out["gate"] = "exploratory: reference probe below 0.8"
+    else:
+        out["gate"] = "passed"
     return out

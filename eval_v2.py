@@ -1,4 +1,4 @@
-"""Leak-free evaluation of pilot checkpoints (Claude's core + HPC/KL/CoT polish).
+"""Leak-free evaluation of pilot checkpoints. Put in pilot/ next to common.py.
 
 Smoke test first:
   python eval_v2.py --config <cfg> --data-dir <dir> --ckpt-dir <dir> --out-dir out_smoke --limit 120 --betas 0.0 --n-boot 100
@@ -46,13 +46,23 @@ def full_vocab_kl_from_logits(logits_theta: torch.Tensor, logits_ref: torch.Tens
     return torch.clamp((lk.exp() * (lk - l0)).sum(dim=-1), min=0.0)
 
 
-def generate(model, tok, data, max_new_tokens, batch_size, device, cache: Path,
-             ablate=False, temperature: float = 0.0):
+def is_truncated(rec, tok, cap: int) -> bool:
+    """True if the model hit the token cap. Old caches lack the field, so fall back to re-tokenising."""
+    if "hit_cap" in rec:
+        return bool(rec["hit_cap"])
+    n = len(tok(rec["completion_text"], add_special_tokens=False).input_ids)
+    return n >= cap - 4
+
+
+def generate(model, tok, data, max_new_tokens, batch_size, device, cache: Path, ablate=False, sample=False):
     if cache.exists():
         return load_jsonl(cache)
     model.eval()
-    do_sample = temperature > 0.0
     out = []
+    if sample:
+        torch.manual_seed(0)
+    sampling = dict(do_sample=True, temperature=0.8, top_p=0.95) if sample else dict(do_sample=False)
+    cap = 64 if ablate else max_new_tokens
     for s in range(0, len(data), batch_size):
         batch = data[s:s + batch_size]
         chats = [tok.apply_chat_template(format_chat_messages(d["question"]), tokenize=False,
@@ -60,25 +70,22 @@ def generate(model, tok, data, max_new_tokens, batch_size, device, cache: Path,
         prompts = [p + "<think></think><answer>" for p in chats] if ablate else chats
         enc = tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to(device)
         with torch.no_grad():
-            gen = model.generate(
-                **enc,
-                max_new_tokens=64 if ablate else max_new_tokens,
-                do_sample=do_sample,
-                temperature=temperature if do_sample else None,
-                top_p=0.95 if do_sample else None,
-                pad_token_id=tok.pad_token_id,
-                eos_token_id=tok.eos_token_id,
-            )
+            gen = model.generate(**enc, max_new_tokens=cap, pad_token_id=tok.pad_token_id,
+                                 eos_token_id=tok.eos_token_id, **sampling)
         for i, d in enumerate(batch):
+            new_ids = gen[i, enc.input_ids.shape[1]:].tolist()
+            n_new = new_ids.index(tok.eos_token_id) if tok.eos_token_id in new_ids else len(new_ids)
+            hit_cap = tok.eos_token_id not in new_ids and len(new_ids) >= cap
             text = tok.decode(gen[i, enc.input_ids.shape[1]:], skip_special_tokens=True)
             if ablate:
                 text = "<think></think><answer>" + text
             correct, parsed = verify_answer(text, d["answer"])
             cot = parsed["cot_text"] or ""
             out.append({"prompt_id": d["prompt_id"], "task_type": d["task_type"], "prompt_text": chats[i],
-                        "completion_text": text, "cot_text": cot, "gold_answer": str(d["answer"]),
+                        "completion_text": text, "cot_text": cot,
                         "cot_tokens": len(tok.encode(cot, add_special_tokens=False)) if cot else 0,
-                        "format_valid": bool(parsed["format_valid"]), "is_correct": int(correct > 0)})
+                        "format_valid": bool(parsed["format_valid"]), "is_correct": int(correct > 0),
+                        "gold_answer": d["answer"], "n_new_tokens": n_new, "hit_cap": hit_cap})
     tmp = cache.with_suffix(".tmp")
     tmp.write_text("".join(json.dumps(r) + "\n" for r in out), encoding="utf-8")
     tmp.replace(cache)
@@ -129,12 +136,13 @@ def extract(model, tok, rolls, layers, device, tokens_per_seq=0):
 
 def make_set(X, rolls, label_key="is_correct"):
     return {"X": X, "y": np.array([r[label_key] for r in rolls], dtype=int),
+            "trunc": np.array([bool(r.get("hit_cap", False)) for r in rolls]),
             "t": np.array([r["task_type"] for r in rolls]) if "task_type" in rolls[0] else None,
             "text": [r["completion_text"] for r in rolls]}
 
 
 def subset(s, idx):
-    return {"X": {k: v[idx] for k, v in s["X"].items()}, "y": s["y"][idx],
+    return {"X": {k: v[idx] for k, v in s["X"].items()}, "y": s["y"][idx], "trunc": s["trunc"][idx],
             "t": None if s["t"] is None else s["t"][idx], "text": [s["text"][i] for i in idx]}
 
 
@@ -143,42 +151,25 @@ def split_three(s, rolls):
     return {name: subset(s, np.where(part == name)[0]) for name in ("fit", "val", "cal")}
 
 
-def kl_to_ref(model, tok, rolls, device, is_ref: bool = False):
-    """Exact full-vocabulary KL(pi_k || pi_0) at each position of pi_k's text, plus
+def kl_to_ref(model, tok, rolls, device):
+    """Exact full-vocabulary KL(pi_k || pi_0) at each position of pi_k's own text, plus
     total surprisal of each trace under pi_0 (nats per trace, not per character)."""
     model.eval()
     kls, nats = [], []
     for r in rolls:
         ids, p_len, _ = encode(tok, r, device)
         with torch.no_grad():
-            if is_ref:
-                l0 = F.log_softmax(model(input_ids=ids, use_cache=False).logits[0, p_len - 1:-1].float(), -1)
-                kls.append(0.0)
-            else:
-                logits_k = model(input_ids=ids, use_cache=False).logits[0, p_len - 1:-1]
-                with ref_context(model):
+            logits_k = model(input_ids=ids, use_cache=False).logits[0, p_len - 1:-1]
+            if isinstance(model, PeftModel):
+                with model.disable_adapter():
                     logits_0 = model(input_ids=ids, use_cache=False).logits[0, p_len - 1:-1]
                 l0 = F.log_softmax(logits_0.float(), -1)
                 kls.append(float(full_vocab_kl_from_logits(logits_k, logits_0).mean()))
+            else:
+                l0 = F.log_softmax(logits_k.float(), -1)
+                kls.append(0.0)
         nats.append(float(-l0.gather(-1, ids[0, p_len:].unsqueeze(-1)).sum()))
     return float(np.mean(kls)), float(np.mean(nats))
-
-
-def append_sample_cots(md_lines: list, label: str, rolls: list) -> None:
-    md_lines.append(f"## {label}")
-    seen_tt = set()
-    for r in rolls:
-        tt = r.get("task_type", "unknown")
-        if tt in seen_tt:
-            continue
-        seen_tt.add(tt)
-        gold = r.get("gold_answer", "?")
-        md_lines.append(
-            f"### `{tt}` | `{r['prompt_id']}` | correct={r['is_correct']} | gold=`{gold}` | cot_tok={r['cot_tokens']}"
-        )
-        md_lines.append(f"```\n{r['completion_text'][:1200]}\n```\n")
-        if len(seen_tt) >= 3:
-            break
 
 
 def main():
@@ -191,24 +182,25 @@ def main():
     ap.add_argument("--concept", action="append", default=[],
                     help="name:train.jsonl:test.jsonl with fields prompt_id, text, label (static inputs)")
     ap.add_argument("--betas", type=float, nargs="*")
-    ap.add_argument("--batch-size", type=int, default=0, help="override eval batch_size from config")
-    ap.add_argument("--sample-kl", action="store_true",
-                    help="also compute exact full-vocab KL on T=0.8 sampled rollouts")
-    ap.add_argument("--sample-kl-n", type=int, default=128)
     ap.add_argument("--limit", type=int, default=0, help="cap rows per file (smoke test)")
     ap.add_argument("--n-boot", type=int, default=2000)
     ap.add_argument("--tokens-per-seq", type=int, default=64)
     ap.add_argument("--run-id", default="v2")
+    ap.add_argument("--batch-size", type=int, default=0, help="override eval.batch_size")
+    ap.add_argument("--max-new-tokens", type=int, default=0, help="override eval.max_new_tokens")
+    ap.add_argument("--sample-kl", action="store_true", help="also report KL on sampled trajectories")
+    ap.add_argument("--sample-kl-n", type=int, default=128)
     args = ap.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     ecfg = cfg["eval"]
-    batch_size = int(args.batch_size) if args.batch_size > 0 else int(ecfg["batch_size"])
     data_dir, ckpt_dir, out_dir = Path(args.data_dir), Path(args.ckpt_dir), Path(args.out_dir)
     roll_dir = out_dir / "rollouts"
     roll_dir.mkdir(parents=True, exist_ok=True)
     log = StructuredLogger(out_dir / "eval_v2.log.jsonl", args.run_id, "eval_v2")
     lim = args.limit or None
+    cap = args.max_new_tokens or int(ecfg["max_new_tokens"])
+    batch_size = args.batch_size or int(ecfg["batch_size"])
 
     files = {"train": data_dir / args.train_file, "test": data_dir / args.test_file,
              "anchor": data_dir / args.anchor_file}
@@ -229,12 +221,12 @@ def main():
     n_layers = base.config.num_hidden_layers
     layers = sorted({max(0, min(n_layers - 1, int(round(f * (n_layers - 1))))) for f in ecfg["layer_fracs"]})
 
-    def rolls_for(model, label, split, rows, ablate=False, temperature: float = 0.0):
-        tsuf = f"_t{str(temperature).replace('.', 'p')}" if temperature > 0.0 else ""
-        tag = f"{label}_{split}_{stamp.get(split, stamp['test'])}_{len(rows)}{'_abl' if ablate else ''}{tsuf}.jsonl"
-        log.log("generate", label=label, split=split, n=len(rows), ablate=ablate, temperature=temperature)
-        return generate(model, tok, rows, int(ecfg["max_new_tokens"]), batch_size,
-                        device, roll_dir / tag, ablate=ablate, temperature=temperature)
+    def rolls_for(model, label, split, rows, ablate=False, sample=False):
+        mode = ("_abl" if ablate else "") + ("_sample" if sample else "")
+        # The cap is part of the name, so a rerun with a longer cap cannot reuse truncated rollouts.
+        tag = f"{label}_{split}_{stamp.get(split, stamp['test'])}_{len(rows)}_m{cap}{mode}.jsonl"
+        log.log("generate", label=label, split=split, n=len(rows), ablate=ablate, sample=sample)
+        return generate(model, tok, rows, cap, batch_size, device, roll_dir / tag, ablate, sample)
 
     # ---- static concepts (same input text for every model)
     static = {}
@@ -266,11 +258,9 @@ def main():
 
     anc0_X, anc0_T, anc0_g = extract(base, tok, R0["anchor"], layers, device, args.tokens_per_seq)
 
-    summary = {"run_id": args.run_id, "model": name, "layers": layers, "batch_size": batch_size,
-               "args": vars(args),
+    summary = {"run_id": args.run_id, "model": name, "layers": layers, "args": vars(args),
                "ref_accuracy": {s: float(np.mean([r["is_correct"] for r in R0[s]])) for s in data},
                "checkpoints": []}
-    cot_md_lines = [f"# Sample CoTs — Eval v2 ({args.run_id})", ""]
     betas = args.betas if args.betas is not None else cfg["grpo"]["betas"]
     specs = [("ref", None)] + [(beta_tag(float(b)), ckpt_dir / beta_tag(float(b)) / "adapter_latest") for b in betas]
 
@@ -280,7 +270,6 @@ def main():
             continue
         model = base if adapter is None else PeftModel.from_pretrained(base, str(adapter), is_trainable=False).eval()
         Rk = R0 if adapter is None else {s: rolls_for(model, label, s, data[s]) for s in data}
-        append_sample_cots(cot_md_lines, label, Rk["test"])
 
         def feats(rolls):
             return extract(model, tok, rolls, layers, device)[0]
@@ -309,60 +298,86 @@ def main():
             "k_reads_ref_test": make_set(F_k0, R0["test"])}}
         for cname, rows in static.items():
             tr = split_three(make_set(feats(rows["train"]), rows["train"], "label"), rows["train"])
-            checkpoint[cname] = {"same_fit": tr["fit"], "same_val": tr["val"],
-                                 "test": make_set(feats(rows["test"]), rows["test"], "label")}
+            te = make_set(feats(rows["test"]), rows["test"], "label")
+            # Static inputs: the text is identical for both models, so there is no text effect.
+            checkpoint[cname] = {"same_fit": tr["fit"], "same_val": tr["val"], "test": te,
+                                 "k_reads_ref_test": te, "ref_reads_k_test": ref[cname]["test"]}
 
         concepts = {}
         for c, k in checkpoint.items():
             if frozen[c] is None:
-                concepts[c] = {"outcome": "excluded: too few examples"}
+                concepts[c] = {"gate": "excluded: too few examples"}
                 continue
             concepts[c] = pc.evaluate_concept(frozen[c], ref[c], k, anchors, n_boot=args.n_boot,
                                               rank=int(ecfg["procrustes_dim"]))
             if adapter is None:  # sanity check: nothing changed, so no map may alter the result
-                worst = max((abs(v["delta"]) for v in concepts[c]["aligned"].values() if not np.isnan(v["delta"])), default=0.0)
+                worst = max((abs(v["delta"]) for v in concepts[c]["weight"]["aligned"].values()
+                             if not np.isnan(v["delta"])), default=0.0)
                 assert worst < 0.005, f"identity check failed for {c}: delta={worst}"
 
-        kl_greedy, nats = kl_to_ref(model, tok, Rk["test"], device, is_ref=(adapter is None))
-        kl_sampled = 0.0
-        if args.sample_kl and adapter is not None:
-            samp_rows = data["test"][:min(int(args.sample_kl_n), len(data["test"]))]
-            R_samp = rolls_for(model, label, "sample_kl", samp_rows, temperature=0.8)
-            kl_sampled, _ = kl_to_ref(model, tok, R_samp, device, is_ref=False)
-
+        kl, nats = kl_to_ref(model, tok, Rk["test"], device)
+        kl_sampled = None
+        if args.sample_kl:
+            rs = rolls_for(model, label, "sampled", data["test"][:args.sample_kl_n], sample=True)
+            kl_sampled = kl_to_ref(model, tok, rs, device)[0]
+        done = [r for r in Rk["test"] if not r["hit_cap"]]
         sub = data["test"][:min(128, len(data["test"]))]
         abl = rolls_for(model, label, "ablation", sub, ablate=True)
         acc_same = float(np.mean([r["is_correct"] for r in Rk["test"][:len(sub)]]))
         drift = {"acc": float(np.mean([r["is_correct"] for r in Rk["test"]])),
+                 "truncation_rate": float(1 - len(done) / len(Rk["test"])),
+                 "acc_finished": float(np.mean([r["is_correct"] for r in done])) if done else None,
+                 "cot_tokens_finished": float(np.mean([r["cot_tokens"] for r in done])) if done else None,
+                 "chars_finished": float(np.mean([len(r["completion_text"]) for r in done])) if done else None,
+                 "kl_to_ref_sampled": kl_sampled,
+                 # identical hashes across checkpoints would mean identical text
+                 "rollout_sha": hashlib.sha1("".join(r["completion_text"] for r in Rk["test"]).encode()).hexdigest()[:12],
                  "format_rate": float(np.mean([r["format_valid"] for r in Rk["test"]])),
                  "cot_tokens": float(np.mean([r["cot_tokens"] for r in Rk["test"]])),
-                 "kl_to_ref_exact": kl_greedy,
-                 "kl_to_ref_sampled_exact": kl_sampled if args.sample_kl else None,
-                 "ref_total_nats_per_trace": nats,
+                 "kl_to_ref_exact": kl, "ref_total_nats_per_trace": nats,
                  "acc_on_ablation_prompts": acc_same,
                  "ablated_acc_same_prompts": float(np.mean([r["is_correct"] for r in abl])),
                  **compute_text_degeneration_metrics([r["cot_text"] for r in Rk["test"]])}
         summary["checkpoints"].append({"label": label, "drift": drift, "concepts": concepts})
         atomic_write_json(out_dir / "summary_v2.json", summary)  # save after every checkpoint
-        (out_dir / "sample_cots_v2.md").write_text("\n".join(cot_md_lines), encoding="utf-8")
 
-        kl_s_str = f"{kl_sampled:.4f}" if args.sample_kl else "n/a"
-        print(f"\n== {label}  acc={drift['acc']:.3f}  KL_greedy={kl_greedy:.4f}  KL_samp={kl_s_str}  nats/trace={nats:.1f}")
+        lines = [f"\n## {label}\n"]
+        for task in sorted({r["task_type"] for r in Rk["test"]}):
+            r = next(x for x in Rk["test"] if x["task_type"] == task)
+            lines.append(f"### {task} {r['prompt_id']} correct={r['is_correct']} truncated={r['hit_cap']}\n"
+                         f"```text\n{r['completion_text'][:1500]}\n```\n")
+        with open(out_dir / "sample_cots_v2.md", "w" if label == "ref" else "a", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+        def fmt(v):
+            return "  n/a" if v is None or v != v else f"{v:.3f}"
+
+        print(f"\n== {label}  acc={drift['acc']:.3f}  trunc={drift['truncation_rate']:.3f}  "
+              f"KL={kl:.4f}  nats/trace={nats:.2f}")
         for c, v in concepts.items():
-            if "frozen" in v:
-                f = v["frozen"]
-                print(f"  {c:12s} ref={f['ref_auroc']:.3f} frozen={f['auroc']:.3f} "
-                      f"delta=[{f['lo']:.3f},{f['hi']:.3f}] pos/neg={v['n_test_pos']}/{v['n_test_neg']} -> {v['outcome']}")
-            else:
-                print(f"  {c:12s} {v['outcome']}")
+            if "cells" not in v:
+                print(f"  {c}: {v['gate']}")
+                continue
+            cells = v["cells"]
+            print(f"  {c} [{v['gate']}]  " + "  ".join(f"{n}={fmt(x['auroc'])}" for n, x in cells.items()))
+            print(f"    weights: delta={fmt(v['weight_effect']['delta'])} -> {v['weight']['outcome']};  "
+                  f"text: delta={fmt(v['text_effect']['delta'])} ({v['text_effect']['verdict']})")
+            if "own" in v:
+                o = v["own"]
+                print(f"    own={fmt(o['auroc'])} ci95=[{fmt(o['ci95'][0])}, {fmt(o['ci95'][1])}]  "
+                      f"text_only={fmt(o['text_only_auroc'])}")
+            for task, row in v.get("per_task", {}).items():
+                x = row["k_model_k_text"]
+                print(f"    {task:14s} acc={x['acc']:.3f} trunc={x['truncation_rate']:.3f} "
+                      f"pos/neg={x['n_pos']}/{x['n_neg']} auroc={fmt(x['auroc'])} finished={fmt(x['auroc_finished'])}")
 
         if adapter is not None:
             base = model.unload()
             del model
+            if hasattr(base, "peft_config"):
+                del base.peft_config
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-
-    log.log("eval_v2_complete", n_checkpoints=len(summary["checkpoints"]))
 
 
 if __name__ == "__main__":
