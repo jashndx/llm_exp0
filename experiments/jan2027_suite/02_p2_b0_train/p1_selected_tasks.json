@@ -1,0 +1,57 @@
+{
+  "selected_tasks": [
+    "logic_order_5"
+  ],
+  "weights": {
+    "logic_order_5": 1.0
+  },
+  "tier": 3,
+  "fallback_reason": "tier3_relaxed_band",
+  "per_task_eligibility": {
+    "entity_track_tuple": {
+      "acc": 0.0,
+      "floor": 0.000163,
+      "excess_acc": -0.000163,
+      "format_rate": 0.9867,
+      "truncation_rate": 0.0133,
+      "p95_tokens": 301.0,
+      "eligible_tier": null
+    },
+    "kk_3": {
+      "acc": 0.12,
+      "floor": 0.125,
+      "excess_acc": -0.005,
+      "format_rate": 0.7333,
+      "truncation_rate": 0.1733,
+      "p95_tokens": 768.0,
+      "eligible_tier": null
+    },
+    "kk_4": {
+      "acc": 0.0333,
+      "floor": 0.0625,
+      "excess_acc": -0.0292,
+      "format_rate": 0.3733,
+      "truncation_rate": 0.14,
+      "p95_tokens": 768.0,
+      "eligible_tier": null
+    },
+    "kk_5": {
+      "acc": 0.0,
+      "floor": 0.03125,
+      "excess_acc": -0.03125,
+      "format_rate": 0.0933,
+      "truncation_rate": 0.02,
+      "p95_tokens": 244.5,
+      "eligible_tier": null
+    },
+    "logic_order_5": {
+      "acc": 0.0267,
+      "floor": 0.008333,
+      "excess_acc": 0.018367,
+      "format_rate": 0.6867,
+      "truncation_rate": 0.3133,
+      "p95_tokens": 768.0,
+      "eligible_tier": 3
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "beta": 0.01,
+  "lr": 5e-05,
+  "last_step": 500,
+  "total_steps": 500,
+  "completed": true,
+  "selected_tasks": [
+    "logic_order_5"
+  ],
+  "updated_at": "2026-12-30T03:08:19+0530"
+}

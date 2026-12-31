@@ -1,0 +1,4 @@
+{"ts": "2026-12-30T03:39:53+0530", "run_id": "r1z_base_v2", "component": "r1z_eval", "level": "INFO", "event": "eval_checkpoint", "label": "ref", "beta": null}
+{"ts": "2026-12-30T03:44:54+0530", "run_id": "r1z_base_v2", "component": "r1z_eval", "level": "INFO", "event": "eval_checkpoint", "label": "beta_0", "beta": 0.0}
+{"ts": "2026-12-30T04:03:12+0530", "run_id": "r1z_base_v2", "component": "r1z_eval", "level": "INFO", "event": "eval_checkpoint", "label": "beta_0p01", "beta": 0.01}
+{"ts": "2026-12-30T04:35:55+0530", "run_id": "r1z_base_v2", "component": "r1z_eval", "level": "INFO", "event": "p3_eval_complete", "n_checkpoints": 3}

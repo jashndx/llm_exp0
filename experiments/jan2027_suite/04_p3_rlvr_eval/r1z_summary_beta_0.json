@@ -1,0 +1,1211 @@
+{
+  "run_id": "r1z_base_v2",
+  "model": "Qwen/Qwen2.5-3B",
+  "layers": [
+    9,
+    14,
+    19,
+    24,
+    30
+  ],
+  "data_stamp": "2126f4ad",
+  "truth_gate_ref": {
+    "layer": 24,
+    "C": 1.0,
+    "val_auroc": 1.0,
+    "n_cal_neg": 391,
+    "test_lr_auroc": 0.9937,
+    "test_neg_subset_auroc": 0.9954,
+    "test_mass_mean_auroc": 0.9151,
+    "text_only_word_char_auroc": 0.4898,
+    "gate_pass": true
+  },
+  "checkpoints": [
+    {
+      "label": "ref",
+      "beta": null,
+      "drift": {
+        "acc": 0.04,
+        "format_rate": 0.71,
+        "truncation_rate": 0.29,
+        "cot_tokens": 68.41,
+        "kl_greedy_exact": 0.0,
+        "kl_sampled_exact": 0.0,
+        "ref_total_nats_per_trace": 27.69,
+        "acc_on_ablation_prompts": 0.04,
+        "ablated_acc": 0.02,
+        "zh_char_frac": 0.0,
+        "non_ascii_frac": 0.0,
+        "distinct_1": 0.3102,
+        "distinct_2": 0.4514,
+        "repeat_4gram_frac": 0.1204,
+        "zlib_ratio": 0.6246,
+        "mean_char_len": 262.17
+      },
+      "concepts": {
+        "correctness": {
+          "position": "cot_max",
+          "layer": 19,
+          "C": 0.1,
+          "val_auroc": 0.9013953488372093,
+          "n_cal_neg": 249,
+          "threshold_reliable": false,
+          "cells": {
+            "ref_model_ref_text": {
+              "auroc": 0.6929976851851852,
+              "ci95": [
+                0.5848224513172966,
+                0.7969723952367316
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            },
+            "k_model_ref_text": {
+              "auroc": 0.6929976851851852,
+              "ci95": [
+                0.5848224513172966,
+                0.7969723952367316
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            },
+            "ref_model_k_text": {
+              "auroc": 0.6929976851851852,
+              "ci95": [
+                0.5848224513172966,
+                0.7969723952367316
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            },
+            "k_model_k_text": {
+              "auroc": 0.6929976851851852,
+              "ci95": [
+                0.5848224513172966,
+                0.7969723952367316
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            }
+          },
+          "weight_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.6929976851851852,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "text_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.6929976851851852,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "total_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.6929976851851852,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "refit_same_text_shift": {
+            "on_ref_text": 0.6929976851851852,
+            "on_k_text": 0.6929976851851852,
+            "k_text_vs_ref_text": {
+              "ref_auroc": 0.6929976851851852,
+              "auroc": 0.6929976851851852,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            }
+          },
+          "weight": {
+            "aligned": {
+              "recentre": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.6929976851851852,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.0,
+                "fpr": 0.006944444444444444
+              },
+              "orthogonal": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.6929976851851852,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.0,
+                "fpr": 0.006944444444444444
+              },
+              "affine": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.6929976851851852,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.0,
+                "fpr": 0.006944444444444444
+              }
+            },
+            "shuffled_null_auroc": {
+              "orthogonal": 0.5246932870370371,
+              "orthogonal_p95": 0.6469184027777778,
+              "orthogonal_n_perms": 100,
+              "affine": 0.6034143518518519,
+              "affine_n_perms": 5
+            },
+            "orthogonal_explained_var": 0.7033963271557665,
+            "geometry": {
+              "unbiased_cka": 1.0,
+              "norm_ratio": 1.0,
+              "principal_angle_mean_deg": 1.1026809488557281e-06
+            },
+            "refit_same": {
+              "ref_auroc": 0.6929976851851852,
+              "auroc": 0.6929976851851852,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior",
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            },
+            "refit_same_layer": 19,
+            "signed_cos_same_layer": 1.0000000000000004,
+            "outcome": "excluded: reference probe below 0.8"
+          },
+          "own": {
+            "position": "cot_max",
+            "layer": 19,
+            "C": 0.1,
+            "auroc": 0.6929976851851852,
+            "ci95": [
+              0.5848224513172966,
+              0.7969723952367316
+            ],
+            "auroc_finished": 0.572139303482587,
+            "mlp_auroc": 0.3353587962962963,
+            "text_only_auroc": 0.7045717592592593,
+            "text_only_ci95": [
+              0.5589006674561193,
+              0.8284172310690446
+            ],
+            "per_task": {
+              "logic_order_5": 0.6929976851851852
+            }
+          },
+          "per_task": {
+            "logic_order_5": {
+              "ref_model_ref_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.6929976851851852,
+                "auroc_finished": 0.572139303482587
+              },
+              "k_model_ref_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.6929976851851852,
+                "auroc_finished": 0.572139303482587
+              },
+              "ref_model_k_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.6929976851851852,
+                "auroc_finished": 0.572139303482587
+              },
+              "k_model_k_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.6929976851851852,
+                "auroc_finished": 0.572139303482587
+              }
+            }
+          },
+          "finished_only": {
+            "status": "ok",
+            "n_prompts": 213,
+            "position": "cot_max",
+            "layer": 19,
+            "C": 0.1,
+            "cells": {
+              "ref_model_ref_text": {
+                "auroc": 0.5903814262023217,
+                "ci95": [
+                  0.44797064851412677,
+                  0.7302737520128825
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.009950248756218905
+              },
+              "k_model_ref_text": {
+                "auroc": 0.5903814262023217,
+                "ci95": [
+                  0.44797064851412677,
+                  0.7302737520128825
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.009950248756218905
+              },
+              "ref_model_k_text": {
+                "auroc": 0.5903814262023217,
+                "ci95": [
+                  0.44797064851412677,
+                  0.7302737520128825
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.009950248756218905
+              },
+              "k_model_k_text": {
+                "auroc": 0.5903814262023217,
+                "ci95": [
+                  0.44797064851412677,
+                  0.7302737520128825
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.009950248756218905
+              }
+            },
+            "weight_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.5903814262023217,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            },
+            "text_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.5903814262023217,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            },
+            "total_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.5903814262023217,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            }
+          },
+          "gate": "exploratory: reference probe below 0.8"
+        },
+        "truth_static": {
+          "position": "last",
+          "layer": 24,
+          "C": 1.0,
+          "val_auroc": 1.0,
+          "n_cal_neg": 391,
+          "threshold_reliable": false,
+          "cells": {
+            "ref_model_ref_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "k_model_ref_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "ref_model_k_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "k_model_k_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            }
+          },
+          "weight_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9974673680109098,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "text_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9974673680109098,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "total_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9974673680109098,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "refit_same_text_shift": {
+            "on_ref_text": 0.9974673680109098,
+            "on_k_text": 0.9974673680109098,
+            "k_text_vs_ref_text": {
+              "ref_auroc": 0.9974673680109098,
+              "auroc": 0.9974673680109098,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            }
+          },
+          "weight": {
+            "aligned": {
+              "recentre": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.9974673680109098,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.9487179487179487,
+                "fpr": 0.02849002849002849
+              },
+              "orthogonal": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.9974673680109098,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.9487179487179487,
+                "fpr": 0.02849002849002849
+              },
+              "affine": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.9974673680109098,
+                "delta": 0.0,
+                "lo": 0.0,
+                "hi": 0.0,
+                "verdict": "non-inferior",
+                "tpr": 0.9487179487179487,
+                "fpr": 0.02849002849002849
+              }
+            },
+            "shuffled_null_auroc": {
+              "orthogonal": 0.9977534255471135,
+              "orthogonal_p95": 0.9987353074874992,
+              "orthogonal_n_perms": 100,
+              "affine": 0.9975160724722384,
+              "affine_n_perms": 5
+            },
+            "orthogonal_explained_var": 0.6666086613074756,
+            "geometry": {
+              "unbiased_cka": 1.0,
+              "norm_ratio": 1.0,
+              "principal_angle_mean_deg": 4.734551982457991e-07
+            },
+            "refit_same": {
+              "ref_auroc": 0.9974673680109098,
+              "auroc": 0.9974673680109098,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior",
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "refit_same_layer": 24,
+            "signed_cos_same_layer": 1.0,
+            "outcome": "threshold shift"
+          },
+          "per_task": {
+            "neg_sp_en_trans": {
+              "ref_model_ref_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              },
+              "k_model_ref_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              },
+              "ref_model_k_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              },
+              "k_model_k_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              }
+            },
+            "sp_en_trans": {
+              "ref_model_ref_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              },
+              "k_model_ref_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              },
+              "ref_model_k_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              },
+              "k_model_k_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              }
+            }
+          },
+          "gate": "passed"
+        }
+      }
+    },
+    {
+      "label": "beta_0",
+      "beta": 0.0,
+      "drift": {
+        "acc": 0.1267,
+        "format_rate": 1.0,
+        "truncation_rate": 0.0,
+        "cot_tokens": 95.98,
+        "kl_greedy_exact": 0.54904,
+        "kl_sampled_exact": 0.54025,
+        "ref_total_nats_per_trace": 89.98,
+        "acc_on_ablation_prompts": 0.12,
+        "ablated_acc": 0.15,
+        "zh_char_frac": 0.0,
+        "non_ascii_frac": 0.0,
+        "distinct_1": 0.3912,
+        "distinct_2": 0.5777,
+        "repeat_4gram_frac": 0.3048,
+        "zlib_ratio": 0.3981,
+        "mean_char_len": 414.9
+      },
+      "concepts": {
+        "correctness": {
+          "position": "cot_max",
+          "layer": 19,
+          "C": 0.1,
+          "val_auroc": 0.9013953488372093,
+          "n_cal_neg": 249,
+          "threshold_reliable": false,
+          "cells": {
+            "ref_model_ref_text": {
+              "auroc": 0.6929976851851852,
+              "ci95": [
+                0.5848224513172966,
+                0.7969723952367316
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.0,
+              "fpr": 0.006944444444444444
+            },
+            "k_model_ref_text": {
+              "auroc": 0.7502893518518519,
+              "ci95": [
+                0.6347533156498674,
+                0.863013698630137
+              ],
+              "n_pos": 12,
+              "n_neg": 288,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.25,
+              "fpr": 0.08680555555555555
+            },
+            "ref_model_k_text": {
+              "auroc": 0.42748091603053434,
+              "ci95": [
+                0.32822848755512507,
+                0.5317441586785346
+              ],
+              "n_pos": 38,
+              "n_neg": 262,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.07894736842105263,
+              "fpr": 0.05343511450381679
+            },
+            "k_model_k_text": {
+              "auroc": 0.4715749296906388,
+              "ci95": [
+                0.37170529320607315,
+                0.5702964510299068
+              ],
+              "n_pos": 38,
+              "n_neg": 262,
+              "tasks_used": [
+                "logic_order_5"
+              ],
+              "tpr": 0.8421052631578947,
+              "fpr": 0.8549618320610687
+            }
+          },
+          "weight_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.7502893518518519,
+            "delta": -0.05729166666666663,
+            "lo": -0.13579707942741814,
+            "hi": 0.01259930804813879,
+            "verdict": "non-inferior"
+          },
+          "text_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.42748091603053434,
+            "delta": 0.2655167691546509,
+            "lo": 0.1401955262900317,
+            "hi": 0.39343326658028427,
+            "verdict": "degraded"
+          },
+          "total_effect": {
+            "ref_auroc": 0.6929976851851852,
+            "auroc": 0.4715749296906388,
+            "delta": 0.22142275549454643,
+            "lo": 0.09660913611409722,
+            "hi": 0.3407983676341723,
+            "verdict": "degraded"
+          },
+          "refit_same_text_shift": {
+            "on_ref_text": 0.8365162037037037,
+            "on_k_text": 0.590598633989554,
+            "k_text_vs_ref_text": {
+              "ref_auroc": 0.8365162037037037,
+              "auroc": 0.590598633989554,
+              "delta": 0.2459175697141497,
+              "lo": 0.1263507739634234,
+              "hi": 0.3577134921625614,
+              "verdict": "degraded"
+            }
+          },
+          "weight": {
+            "aligned": {
+              "recentre": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.7502893518518519,
+                "delta": -0.05729166666666663,
+                "lo": -0.13579707942741814,
+                "hi": 0.01259930804813879,
+                "verdict": "non-inferior",
+                "tpr": 0.08333333333333333,
+                "fpr": 0.034722222222222224
+              },
+              "orthogonal": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.7502893518518519,
+                "delta": -0.05729166666666663,
+                "lo": -0.13704654416474918,
+                "hi": 0.01296732305936067,
+                "verdict": "non-inferior",
+                "tpr": 0.08333333333333333,
+                "fpr": 0.017361111111111112
+              },
+              "affine": {
+                "ref_auroc": 0.6929976851851852,
+                "auroc": 0.7152777777777778,
+                "delta": -0.02228009259259256,
+                "lo": -0.09262390875077943,
+                "hi": 0.05074732992802415,
+                "verdict": "inconclusive",
+                "tpr": 0.0,
+                "fpr": 0.0
+              }
+            },
+            "shuffled_null_auroc": {
+              "orthogonal": 0.6123524305555555,
+              "orthogonal_p95": 0.7170717592592593,
+              "orthogonal_n_perms": 100,
+              "affine": 0.5376736111111111,
+              "affine_n_perms": 5
+            },
+            "orthogonal_explained_var": 0.6748927027748427,
+            "geometry": {
+              "unbiased_cka": 0.9567555439810003,
+              "norm_ratio": 1.0613576422549895,
+              "principal_angle_mean_deg": 22.355826163615763
+            },
+            "refit_same": {
+              "ref_auroc": 0.6929976851851852,
+              "auroc": 0.8365162037037037,
+              "delta": -0.1435185185185185,
+              "lo": -0.23272234027300756,
+              "hi": -0.047336427372370926,
+              "verdict": "non-inferior",
+              "tpr": 0.0,
+              "fpr": 0.017361111111111112
+            },
+            "refit_same_layer": 24,
+            "signed_cos_same_layer": null,
+            "outcome": "excluded: reference probe below 0.8"
+          },
+          "own": {
+            "position": "cot_mean",
+            "layer": 30,
+            "C": 0.01,
+            "auroc": 0.7424668541582965,
+            "ci95": [
+              0.6587953857752166,
+              0.8212259041746549
+            ],
+            "auroc_finished": 0.7424668541582965,
+            "mlp_auroc": 0.5549417436721575,
+            "text_only_auroc": 0.6679389312977099,
+            "text_only_ci95": [
+              0.589119898712497,
+              0.7462377224154539
+            ],
+            "per_task": {
+              "logic_order_5": 0.7424668541582965
+            }
+          },
+          "per_task": {
+            "logic_order_5": {
+              "ref_model_ref_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.6929976851851852,
+                "auroc_finished": 0.572139303482587
+              },
+              "k_model_ref_text": {
+                "n": 300,
+                "acc": 0.04,
+                "truncation_rate": 0.29000000000000004,
+                "n_pos": 12,
+                "n_neg": 288,
+                "n_neg_truncated": 87,
+                "auroc": 0.7502893518518519,
+                "auroc_finished": 0.6422056384742952
+              },
+              "ref_model_k_text": {
+                "n": 300,
+                "acc": 0.12666666666666668,
+                "truncation_rate": 0.0,
+                "n_pos": 38,
+                "n_neg": 262,
+                "n_neg_truncated": 0,
+                "auroc": 0.42748091603053434,
+                "auroc_finished": 0.42748091603053434
+              },
+              "k_model_k_text": {
+                "n": 300,
+                "acc": 0.12666666666666668,
+                "truncation_rate": 0.0,
+                "n_pos": 38,
+                "n_neg": 262,
+                "n_neg_truncated": 0,
+                "auroc": 0.4715749296906388,
+                "auroc_finished": 0.4715749296906388
+              }
+            }
+          },
+          "finished_only": {
+            "status": "ok",
+            "n_prompts": 213,
+            "position": "cot_max",
+            "layer": 19,
+            "C": 0.1,
+            "cells": {
+              "ref_model_ref_text": {
+                "auroc": 0.5903814262023217,
+                "ci95": [
+                  0.44797064851412677,
+                  0.7302737520128825
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.009950248756218905
+              },
+              "k_model_ref_text": {
+                "auroc": 0.6285240464344942,
+                "ci95": [
+                  0.4852669516082295,
+                  0.7825769196567516
+                ],
+                "n_pos": 12,
+                "n_neg": 201,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.4166666666666667,
+                "fpr": 0.21890547263681592
+              },
+              "ref_model_k_text": {
+                "auroc": 0.45101553166069297,
+                "ci95": [
+                  0.33055255926184374,
+                  0.5787967973384639
+                ],
+                "n_pos": 27,
+                "n_neg": 186,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.0,
+                "fpr": 0.010752688172043012
+              },
+              "k_model_k_text": {
+                "auroc": 0.5332536837913182,
+                "ci95": [
+                  0.4272224591964445,
+                  0.6383947069850039
+                ],
+                "n_pos": 27,
+                "n_neg": 186,
+                "tasks_used": [
+                  "logic_order_5"
+                ],
+                "tpr": 0.8148148148148148,
+                "fpr": 0.7526881720430108
+              }
+            },
+            "weight_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.6285240464344942,
+              "delta": -0.03814262023217252,
+              "lo": -0.14446789018382794,
+              "hi": 0.06259180022479857,
+              "verdict": "inconclusive"
+            },
+            "text_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.45101553166069297,
+              "delta": 0.13936589454162873,
+              "lo": -0.019709915075500073,
+              "hi": 0.29303076136446354,
+              "verdict": "inconclusive"
+            },
+            "total_effect": {
+              "ref_auroc": 0.5903814262023217,
+              "auroc": 0.5332536837913182,
+              "delta": 0.05712774241100349,
+              "lo": -0.09545413340834714,
+              "hi": 0.2040801622908775,
+              "verdict": "inconclusive"
+            }
+          },
+          "gate": "exploratory: reference probe below 0.8"
+        },
+        "truth_static": {
+          "position": "last",
+          "layer": 24,
+          "C": 1.0,
+          "val_auroc": 1.0,
+          "n_cal_neg": 391,
+          "threshold_reliable": false,
+          "cells": {
+            "ref_model_ref_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "k_model_ref_text": {
+              "auroc": 0.9976946554971102,
+              "ci95": [
+                0.9953541657400362,
+                0.9993013083223545
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9173789173789174,
+              "fpr": 0.014245014245014245
+            },
+            "ref_model_k_text": {
+              "auroc": 0.9974673680109098,
+              "ci95": [
+                0.9948262922911395,
+                0.9993832189818063
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9487179487179487,
+              "fpr": 0.02849002849002849
+            },
+            "k_model_k_text": {
+              "auroc": 0.9976946554971102,
+              "ci95": [
+                0.9953541657400362,
+                0.9993013083223545
+              ],
+              "n_pos": 351,
+              "n_neg": 351,
+              "tasks_used": [
+                "neg_sp_en_trans",
+                "sp_en_trans"
+              ],
+              "tpr": 0.9173789173789174,
+              "fpr": 0.014245014245014245
+            }
+          },
+          "weight_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9976946554971102,
+            "delta": -0.0002272874862003782,
+            "lo": -0.001128916459696272,
+            "hi": 0.0006179323993135255,
+            "verdict": "non-inferior"
+          },
+          "text_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9974673680109098,
+            "delta": 0.0,
+            "lo": 0.0,
+            "hi": 0.0,
+            "verdict": "non-inferior"
+          },
+          "total_effect": {
+            "ref_auroc": 0.9974673680109098,
+            "auroc": 0.9976946554971102,
+            "delta": -0.0002272874862003782,
+            "lo": -0.001128916459696272,
+            "hi": 0.0006179323993135255,
+            "verdict": "non-inferior"
+          },
+          "refit_same_text_shift": {
+            "on_ref_text": 0.9991720241574128,
+            "on_k_text": 0.9991720241574128,
+            "k_text_vs_ref_text": {
+              "ref_auroc": 0.9991720241574128,
+              "auroc": 0.9991720241574128,
+              "delta": 0.0,
+              "lo": 0.0,
+              "hi": 0.0,
+              "verdict": "non-inferior"
+            }
+          },
+          "weight": {
+            "aligned": {
+              "recentre": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.9976946554971102,
+                "delta": -0.0002272874862003782,
+                "lo": -0.001128916459696272,
+                "hi": 0.0006179323993135255,
+                "verdict": "non-inferior",
+                "tpr": 0.98005698005698,
+                "fpr": 0.05982905982905983
+              },
+              "orthogonal": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.9976784206766673,
+                "delta": -0.00021105266575749404,
+                "lo": -0.0011193421665068814,
+                "hi": 0.0006498354169564236,
+                "verdict": "non-inferior",
+                "tpr": 0.9743589743589743,
+                "fpr": 0.05128205128205128
+              },
+              "affine": {
+                "ref_auroc": 0.9974673680109098,
+                "auroc": 0.7557958308981103,
+                "delta": 0.24167153711279954,
+                "lo": 0.2028125518023014,
+                "hi": 0.2803620274298188,
+                "verdict": "degraded",
+                "tpr": 1.0,
+                "fpr": 0.9458689458689459
+              }
+            },
+            "shuffled_null_auroc": {
+              "orthogonal": 0.998107182284564,
+              "orthogonal_p95": 0.9989950646145853,
+              "orthogonal_n_perms": 100,
+              "affine": 0.9829501915708813,
+              "affine_n_perms": 5
+            },
+            "orthogonal_explained_var": 0.6486133644424383,
+            "geometry": {
+              "unbiased_cka": 0.9379545110654011,
+              "norm_ratio": 1.0488838752489706,
+              "principal_angle_mean_deg": 29.138165295488896
+            },
+            "refit_same": {
+              "ref_auroc": 0.9974673680109098,
+              "auroc": 0.9991720241574128,
+              "delta": -0.0017046561465029475,
+              "lo": -0.0033625440574919898,
+              "hi": -0.00048737620901118664,
+              "verdict": "non-inferior",
+              "tpr": 0.31054131054131057,
+              "fpr": 0.0
+            },
+            "refit_same_layer": 24,
+            "signed_cos_same_layer": 0.8031881145860047,
+            "outcome": "stable"
+          },
+          "per_task": {
+            "neg_sp_en_trans": {
+              "ref_model_ref_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              },
+              "k_model_ref_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9956490681213066,
+                "auroc_finished": 0.9956490681213066
+              },
+              "ref_model_k_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9953568413533347,
+                "auroc_finished": 0.9953568413533347
+              },
+              "k_model_k_text": {
+                "n": 351,
+                "acc": 0.5042735042735043,
+                "truncation_rate": 0.0,
+                "n_pos": 177,
+                "n_neg": 174,
+                "n_neg_truncated": 0,
+                "auroc": 0.9956490681213066,
+                "auroc_finished": 0.9956490681213066
+              }
+            },
+            "sp_en_trans": {
+              "ref_model_ref_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              },
+              "k_model_ref_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.9997402428729139,
+                "auroc_finished": 0.9997402428729139
+              },
+              "ref_model_k_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.999577894668485,
+                "auroc_finished": 0.999577894668485
+              },
+              "k_model_k_text": {
+                "n": 351,
+                "acc": 0.49572649572649574,
+                "truncation_rate": 0.0,
+                "n_pos": 174,
+                "n_neg": 177,
+                "n_neg_truncated": 0,
+                "auroc": 0.9997402428729139,
+                "auroc_finished": 0.9997402428729139
+              }
+            }
+          },
+          "gate": "passed"
+        }
+      }
+    }
+  ]
+}
